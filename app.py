@@ -16,7 +16,9 @@ import streamlit as st
 CATALOGUE_FILE = "catalogue_print.xlsx"
 COMPTEUR_FILE = "compteur_devis.json"
 PDF_DIR = "devis_pdf"
-
+RIB_APEX = (
+    "RIB / IBAN : FR76 1027 8080 0400 0212 6910 264 — BIC : CMCIFR2A — Dom. CCM Marnay — Tit. APEX BUSINESS & COM"
+)
 st.set_page_config(page_title="Gestionnaire de Devis - APEX", layout="wide")
 
 
@@ -915,6 +917,13 @@ mode_reglement = st.sidebar.selectbox(
         "___ mensualités de ___",
     ],
 )
+texte_reglement = (
+    f"• Règlement : {mode_reglement}<br/>"
+    f"  <i>{RIB_APEX}</i><br/>"
+    "• Fichiers vectoriels fournis (.AI, .EPS, .PDF).<br/>"
+    "• Bon pour accord daté et signé requis."
+)
+story.append(Paragraph(texte_reglement, style_conditions))
 
 # --- INTERFACE PRINCIPALE ---
 noms_onglets = [f"Article {i+1}" for i in range(10)] + [
@@ -1286,15 +1295,23 @@ with onglets[10]:
               "tarif_brut": tarif_m_brut,
           })
 
-      frais_prog_broderie = (
-          41.0
-          if (has_broderie_global and 2 <= quantite_totale_broderie <= 3)
-          else (
-              23.0
-              if (has_broderie_global and 4 <= quantite_totale_broderie <= 11)
-              else 0.0
-          )
-      )
+      frais_prog_broderie_calcule = (
+    41.0
+    if (has_broderie_global and 2 <= quantite_totale_broderie <= 3)
+    else (
+        23.0
+        if (has_broderie_global and 4 <= quantite_totale_broderie <= 11)
+        else 0.0
+    )
+)
+
+offrir_frais_broderie = st.checkbox(
+    "Supprimer / Offrir les frais techniques de broderie",
+    value=False,
+    key="cb_offrir_frais_broderie",
+)
+
+frais_prog_broderie = 0.0 if offrir_frais_broderie else frais_prog_broderie_calcule
 
       coût_ens_unit = (
           (1.38 if q <= 11 else (1.24 if q <= 24 else (1.17 if q <= 49 else (1.11 if q <= 99 else (1.08 if q <= 249 else (1.06 if q <= 499 else 1.00))))))
