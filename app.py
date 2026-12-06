@@ -1395,30 +1395,30 @@ lignes_devis_global.append({
         "total_ligne_ht": tot_ligne,
     })
 
-    sous_total_articles = sum(
+sous_total_articles = sum(
         [item["total_ligne_ht"] for item in lignes_devis_global]
     )
-    frais_prog_total = (
+frais_prog_total = (
         lignes_devis_global[0]["frais_prog_broderie"]
         if lignes_devis_global
         else 0.0
     )
-    montant_base_port = (
+montant_base_port = (
         sous_total_articles + frais_prog_total + frais_techniques_dossier
     )
-    frais_port = (
+frais_port = (
         0.0
         if offrir_port
         else calculer_frais_port(montant_base_port, zone_livraison)
     )
-    total_general_ht = montant_base_port + frais_port
-    tva = total_general_ht * 0.20
-    total_ttc = total_general_ht + tva
-    quantite_globale_totale = sum(
+total_general_ht = montant_base_port + frais_port
+tva = total_general_ht * 0.20
+total_ttc = total_general_ht + tva
+quantite_globale_totale = sum(
         [item["quantite"] for item in lignes_devis_global]
     )
-    cout_unitaire_moyen = (
-        total_general_ht / quantite_globale_totale
+cout_unitaire_moyen = (
+    total_general_ht / quantite_globale_totale
         if quantite_globale_totale > 0
         else 0
     )
