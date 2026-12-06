@@ -1011,6 +1011,8 @@ for i in range(10):
                       "Manche (8x5 cm)",
                       "Pantalon / Poche",
                       "+ Perso. Nom (Cœur)",
+                      "Casquettes (9*6cm)",
+                      "Bagagerie 20*15cm ou parapluie 9x8 cm ou poche pantalon 9*8cm",
                   ],
                   key=f"emp_{i}_{m}",
               )
