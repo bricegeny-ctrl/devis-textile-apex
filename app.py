@@ -1010,9 +1010,7 @@ for i in range(10):
                       "Casquettes / Bonnets",
                       "Manche (8x5 cm)",
                       "Pantalon / Poche",
-                      "+ Perso. Nom (Cœur)",
-                      "Casquettes (9*6cm)",
-                      "Bagagerie 20*15cm ou parapluie 9x8 cm ou poche pantalon 9*8cm",
+                      "+ Perso. Nom (Cœur)",                      
                   ],
                   key=f"emp_{i}_{m}",
               )
@@ -1026,6 +1024,8 @@ for i in range(10):
                       "Format P (37x27 cm)",
                       "Manche (9x8 cm)",
                       "+ Personnalisation Nom",
+                      "Casquettes (9*6cm)",
+                      "Bagagerie 20*15cm ou parapluie 9x8 cm ou poche pantalon 9*8cm"
                   ],
                   key=f"emp_{i}_{m}",
               )
