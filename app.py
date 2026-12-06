@@ -1312,7 +1312,6 @@ offrir_frais_broderie = st.checkbox(
 )
 
 frais_prog_broderie = 0.0 if offrir_frais_broderie else frais_prog_broderie_calcule
-
       coût_ens_unit = (
           (1.38 if q <= 11 else (1.24 if q <= 24 else (1.17 if q <= 49 else (1.11 if q <= 99 else (1.08 if q <= 249 else (1.06 if q <= 499 else 1.00))))))
           if item["option_ensachage"]
