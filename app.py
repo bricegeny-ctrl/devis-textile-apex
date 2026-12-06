@@ -1383,7 +1383,7 @@ coût_stock_unit = (
 tot_stock = coût_stock_unit * q
 
 tot_ligne = tot_support + tot_marquages + tot_ens + tot_ass + tot_stock
-    lignes_devis_global.append({
+lignes_devis_global.append({
         **item,
         "prix_vet_unit": px_support,
         "prix_original": prix_original,
