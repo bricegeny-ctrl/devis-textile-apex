@@ -1448,39 +1448,36 @@ if st.button("📄 Générer le numéro de devis et le PDF"):
 
     if not os.path.exists(PDF_DIR):
         os.makedirs(PDF_DIR)
-        
-      pdf_filename = os.path.join(
-          PDF_DIR, f"Devis_{num_devis.replace('/', '_')}.pdf"
-      )
-      st.session_state["dernier_pdf"] = pdf_filename
-      st.session_state["dernier_num"] = num_devis
 
-      siret_clean = (
-          "".join(filter(str.isdigit, client_siret))[:9]
-          if client_siret
-          else ""
-      )
-      
-      lignes_export_str = json.dumps(articles_saisis, ensure_ascii=False)
+    pdf_filename = os.path.join(
+        PDF_DIR, f"Devis_{num_devis.replace('/', '_')}.pdf"
+    )
+    st.session_state["dernier_pdf"] = pdf_filename
+    st.session_state["dernier_num"] = num_devis
 
-      data_crm = {
-          "Date": datetime.now().strftime("%Y-%m-%d %H:%M"),
-          "Numero_Devis": num_devis,
-          "Commercial": conseiller_nom,
-          "Client": client_nom,
-          "Entreprise": client_entreprise,
-          "SIRET_9": siret_clean,
-          "Email": client_email,
-          "Telephone": client_contact_tel,
-          "Quantite_Totale": quantite_globale_totale,
-          "Total_HT": round(total_general_ht, 2),
-          "Total_TTC": round(total_ttc, 2),
-          "Statut": "En cours",
-          "Mode_Reglement": mode_reglement,
-          "PDF_Path": pdf_filename,
-          "Deal_ID": "",
-          "Lignes_Articles": lignes_export_str,
-      }
+    siret_clean = (
+        "".join(filter(str.isdigit, client_siret))[:9]
+        if client_siret
+        else ""
+    )
+
+    lignes_export_str = json.dumps(articles_saisis, ensure_ascii=False)
+
+    data_crm = {
+        "Date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "Numero_Devis": num_devis,
+        "Commercial": conseiller_nom,
+        "Client": client_nom,
+        "Entreprise": client_entreprise,
+        "SIRET_9": siret_clean,
+        "Email": client_email,
+        "Telephone": client_contact_tel,
+        "Quantite_Totale": quantite_globale_totale,
+        "Total_HT": round(total_general_ht, 2),
+        "Total_TTC": round(total_ttc, 2),
+        "Statut": "En cours",
+        "Mode_Reglement": mode_reglement,
+    }
 
       deal_id = synchroniser_avec_hubspot(data_crm)
       if deal_id:
