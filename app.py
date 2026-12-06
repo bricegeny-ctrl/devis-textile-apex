@@ -1334,34 +1334,66 @@ coût_ens_unit = (
     if item["option_ensachage"]
     else 0.0
 )
-tot_ens = coût_ens_unit * q
+    tot_ens = coût_ens_unit * q
 
-      coût_ass_unit = (
-          (3.08 if q <= 11 else (2.38 if q <= 24 else (1.83 if q <= 49 else (1.25 if q <= 99 else (0.98 if q <= 249 else (0.70 if q <= 499 else (0.64 if q <= 999 else 0.61)))))))
-          if item["option_assurance"]
-          else 0.0
-      )
-      tot_ass = coût_ass_unit * q
+    coût_ass_unit = (
+        (
+            3.08
+            if q <= 11
+            else (
+                2.38
+                if q <= 24
+                else (
+                    1.83
+                    if q <= 49
+                    else (
+                        1.25
+                        if q <= 99
+                        else (
+                            0.98
+                            if q <= 249
+                            else (
+                                0.70
+                                if q <= 499
+                                else (0.64 if q <= 999 else 0.61)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        if item["option_assurance"]
+        else 0.0
+    )
+    tot_ass = coût_ass_unit * q
 
-      coût_stock_unit = (
-          (1.00 if q <= 99 else (0.56 if q <= 249 else (0.50 if q <= 499 else (0.43 if q <= 999 else 0.30))))
-          if item["option_stockage"]
-          else 0.0
-      )
-      tot_stock = coût_stock_unit * q
+    coût_stock_unit = (
+        (
+            1.00
+            if q <= 99
+            else (
+                0.56
+                if q <= 249
+                else (0.50 if q <= 499 else (0.43 if q <= 999 else 0.30))
+            )
+        )
+        if item["option_stockage"]
+        else 0.0
+    )
+    tot_stock = coût_stock_unit * q
 
-      tot_ligne = tot_support + tot_marquages + tot_ens + tot_ass + tot_stock
-      lignes_devis_global.append({
-          **item,
-          "prix_vet_unit": px_support,
-          "prix_original": prix_original,
-          "marquages_calcules": marquages_calcules,
-          "frais_prog_broderie": frais_prog_broderie,
-          "coût_ensachage_unit": coût_ens_unit,
-          "coût_assurance_unit": coût_ass_unit,
-          "coût_stockage_unit": coût_stock_unit,
-          "total_ligne_ht": tot_ligne,
-      })
+    tot_ligne = tot_support + tot_marquages + tot_ens + tot_ass + tot_stock
+    lignes_devis_global.append({
+        **item,
+        "prix_vet_unit": px_support,
+        "prix_original": prix_original,
+        "marquages_calculés": marquages_calculés,
+        "frais_prog_broderie": frais_prog_broderie,
+        "coût_ensachage_unit": coût_ens_unit,
+        "coût_assurance_unit": coût_ass_unit,
+        "coût_stockage_unit": coût_stock_unit,
+        "total_ligne_ht": tot_ligne,
+    })
 
     sous_total_articles = sum(
         [item["total_ligne_ht"] for item in lignes_devis_global]
