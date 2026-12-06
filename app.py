@@ -1418,35 +1418,35 @@ quantite_globale_totale = sum(
         [item["quantite"] for item in lignes_devis_global]
     )
 cout_unitaire_moyen = (
-            total_general_ht / quantite_globale_totale
-            if quantite_globale_totale > 0
-            else 0
-        )
+    total_general_ht / quantite_globale_totale
+    if quantite_globale_totale > 0
+    else 0
+)
 
-    st.write(f"**Quantité globale pièces :** {quantite_globale_totale}")
-    st.write(f"**Sous-Total Articles HT :** {sous_total_articles:.2f} €")
-        if frais_prog_total > 0:
-            st.write(
-                f"**Frais de technique & programme Broderie :**"
-                f" {frais_prog_total:.2f} € HT"
-            )
+st.write(f"**Quantité globale pièces :** {quantite_globale_totale}")
+st.write(f"**Sous-Total Articles HT :** {sous_total_articles:.2f} €")
+if frais_prog_total > 0:
     st.write(
-            f"**Frais techniques de dossier :** {frais_techniques_dossier:.2f} € HT"
-        )
-    st.write(
-            f"**Frais de port ({zone_livraison}) :** {frais_port:.2f} € HT"
-            if not offrir_port
-            else "**Frais de port :** Offerts (0.00 €)"
-        )
-    st.markdown(
-            f"### **Total Général HT : {total_general_ht:.2f} €** | **TOTAL TTC"
-            f" (20%) : {total_ttc:.2f} €**"
-        )
+        f"**Frais de technique & programme Broderie :**"
+        f" {frais_prog_total:.2f} € HT"
+    )
+st.write(
+    f"**Frais techniques de dossier :** {frais_techniques_dossier:.2f} € HT"
+)
+st.write(
+    f"**Frais de port ({zone_livraison}) :** {frais_port:.2f} € HT"
+    if not offrir_port
+    else "**Frais de port :** Offerts (0.00 €)"
+)
+st.markdown(
+    f"### **Total Général HT : {total_general_ht:.2f} €** | **TOTAL TTC"
+    f" (20%) : {total_ttc:.2f} €**"
+)
 
-        if st.button("📄 Générer le numéro de devis et le PDF"):
-            num_devis = obtenir_prochain_numero_devis()
-      
-      if not os.path.exists(PDF_DIR):
+if st.button("📄 Générer le numéro de devis et le PDF"):
+    num_devis = obtenir_prochain_numero_devis()
+
+    if not os.path.exists(PDF_DIR):
         os.makedirs(PDF_DIR)
         
       pdf_filename = os.path.join(
