@@ -1387,7 +1387,7 @@ with onglets[10]:
           **item,
           "prix_vet_unit": px_support,
           "prix_original": prix_original,
-          "marquages_calculés": marquages_calcules,
+          "marquages_calcules": marquages_calcules,
           "frais_prog_broderie": frais_prog_broderie,
           "coût_ensachage_unit": coût_ens_unit,
           "coût_assurance_unit": coût_ass_unit,
