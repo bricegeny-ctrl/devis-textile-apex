@@ -1364,10 +1364,10 @@ coût_ass_unit = (
         )
         if item["option_assurance"]
         else 0.0
-    )
-    tot_ass = coût_ass_unit * q
+)
+tot_ass = coût_ass_unit * q
 
-    coût_stock_unit = (
+coût_stock_unit = (
         (
             1.00
             if q <= 99
@@ -1379,8 +1379,8 @@ coût_ass_unit = (
         )
         if item["option_stockage"]
         else 0.0
-    )
-    tot_stock = coût_stock_unit * q
+)
+tot_stock = coût_stock_unit * q
 
     tot_ligne = tot_support + tot_marquages + tot_ens + tot_ass + tot_stock
     lignes_devis_global.append({
