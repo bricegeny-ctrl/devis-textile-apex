@@ -1423,22 +1423,22 @@ cout_unitaire_moyen = (
             else 0
         )
 
-        st.write(f"**Quantité globale pièces :** {quantite_globale_totale}")
-        st.write(f"**Sous-Total Articles HT :** {sous_total_articles:.2f} €")
+    st.write(f"**Quantité globale pièces :** {quantite_globale_totale}")
+    st.write(f"**Sous-Total Articles HT :** {sous_total_articles:.2f} €")
         if frais_prog_total > 0:
             st.write(
                 f"**Frais de technique & programme Broderie :**"
                 f" {frais_prog_total:.2f} € HT"
             )
-        st.write(
+    st.write(
             f"**Frais techniques de dossier :** {frais_techniques_dossier:.2f} € HT"
         )
-        st.write(
+    st.write(
             f"**Frais de port ({zone_livraison}) :** {frais_port:.2f} € HT"
             if not offrir_port
             else "**Frais de port :** Offerts (0.00 €)"
         )
-        st.markdown(
+    st.markdown(
             f"### **Total Général HT : {total_general_ht:.2f} €** | **TOTAL TTC"
             f" (20%) : {total_ttc:.2f} €**"
         )
