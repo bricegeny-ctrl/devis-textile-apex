@@ -1334,9 +1334,9 @@ coût_ens_unit = (
     if item["option_ensachage"]
     else 0.0
 )
-    tot_ens = coût_ens_unit * q
+tot_ens = coût_ens_unit * q
 
-    coût_ass_unit = (
+coût_ass_unit = (
         (
             3.08
             if q <= 11
