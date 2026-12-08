@@ -1973,7 +1973,7 @@ with onglets[11]:
             header_text = Paragraph(
             "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE</b><br/>Plasne"
             "RCS Vesoul 133 310 086 00011 - Société au capital de 1000 € - 1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
-            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email : contact@apex-bc.fr",,
+            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email : contact@apex-bc.fr",
             style_sub,
             )
             if logo_path and os.path.exists(logo_path):
