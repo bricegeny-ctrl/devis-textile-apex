@@ -1545,11 +1545,10 @@ with onglets[10]:
           with open(logo_path, "wb") as f:
             f.write(logo_file.getbuffer())
 
-        header_text = Paragraph(
-            "<b>APEX - SOLUTIONS VISUELLES, PRINT & TEXTILE</b><br/>Plasne"
-            " (Jura)<br/>Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Tél"
-            " (Brice Bugna) : 06 29 92 94 74<br/>Email :"
-            " contact@apex-bc.fr",
+         header_text = Paragraph(
+            "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE</b><br/>Plasne"
+            "RCS Vesoul 133 310 086 00011 - Société au capital de 1000 € - 1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
+            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email : contact@apex-bc.fr",,
             style_sub,
         )
         if logo_path and os.path.exists(logo_path):
@@ -1686,6 +1685,8 @@ with onglets[10]:
                 f"{item['coût_stockage_unit']:.2f} €",
                 f"{item['coût_stockage_unit']*item['quantite']:.2f} €",
             ])
+
+          table_data.append(["", "", "", ""])
 
         if frais_prog_total > 0:
           table_data.append([
@@ -1970,11 +1971,10 @@ with onglets[11]:
                 else ("logo.jpg" if os.path.exists("logo.jpg") else None)
             )
             header_text = Paragraph(
-                "<b>APEX - SOLUTIONS VISUELLES, PRINT & TEXTILE</b><br/>Plasne"
-                " (Jura)<br/>Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp;"
-                " Tél (Brice Bugna) : 06 29 92 94 74<br/>Email :"
-                " contact@apex-bc.fr",
-                style_sub,
+            "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE</b><br/>Plasne"
+            "RCS Vesoul 133 310 086 00011 - Société au capital de 1000 € - 1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
+            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email : contact@apex-bc.fr",,
+            style_sub,
             )
             if logo_path and os.path.exists(logo_path):
               img_logo = RLImage(logo_path, width=120, height=50)
