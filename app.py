@@ -4,7 +4,6 @@ import os
 import urllib.parse
 from google.oauth2.service_account import Credentials
 import gspread
-from gspread.exceptions import SpreadsheetNotFound
 import pandas as pd
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -17,7 +16,8 @@ CATALOGUE_FILE = "catalogue_print.xlsx"
 COMPTEUR_FILE = "compteur_devis.json"
 PDF_DIR = "devis_pdf"
 RIB_APEX = (
-    "RIB / IBAN : FR76 1027 8080 0400 0212 6910 264 — BIC : CMCIFR2A — Dom. CCM Marnay — Tit. APEX BUSINESS & COM"
+    "RIB / IBAN : FR76 1027 8080 0400 0212 6910 264 — BIC : CMCIFR2A — Dom."
+    " CCM Marnay — Tit. APEX BUSINESS & COM"
 )
 st.set_page_config(page_title="Gestionnaire de Devis - APEX", layout="wide")
 
@@ -73,7 +73,6 @@ def charger_crm_gsheets():
   try:
     sh = client.open("CRM_Apex")
     sheet = sh.sheet1
-    # UNFORMATTED_VALUE force Google Sheets à renvoyer de vrais nombres (ex: 125.95) sans formatage texte français
     data = sheet.get_all_records(value_render_option="UNFORMATTED_VALUE")
     if not data:
       return pd.DataFrame()
@@ -82,7 +81,6 @@ def charger_crm_gsheets():
 
     for col in ["Total_HT", "Total_TTC"]:
       if col in df.columns:
-        # Sécurité au cas où une cellule contiendrait encore du texte avec une virgule
         df[col] = (
             df[col]
             .astype(str)
@@ -829,6 +827,7 @@ def calculer_frais_port(montant_base, zone):
 # Initialisation propre des valeurs par défaut dans le session_state
 for k, default_val in [
     ("client_entreprise_val", ""),
+    ("client_contact_val", ""),
     ("client_adresse_val", ""),
     ("client_tel_val", ""),
     ("client_nom_val", "Client Exemple"),
@@ -836,6 +835,88 @@ for k, default_val in [
 ]:
   if k not in st.session_state:
     st.session_state[k] = default_val
+
+# Application des valeurs en attente (ex: chargement depuis Suivi CRM) AVANT création des widgets
+for champ in [
+    "client_entreprise_val",
+    "client_contact_val",
+    "client_adresse_val",
+    "client_tel_val",
+    "client_nom_val",
+    "client_email_val",
+]:
+  pending_key = f"pending_{champ}"
+  if pending_key in st.session_state:
+    st.session_state[champ] = st.session_state.pop(pending_key)
+
+if "pending_articles_dupliques" in st.session_state:
+  items_a_charger = st.session_state.pop("pending_articles_dupliques")
+  for idx_art in range(10):
+    if idx_art < len(items_a_charger):
+      art = items_a_charger[idx_art]
+      univers = art.get("type_univers", "textile")
+      qte_val = int(art.get("quantite", 0))
+      px_val = float(art.get("prix_vet_unit", 0.0))
+      rem_val = float(art.get("remise_fidelite", 0.0))
+      nom_val = str(art.get("nom_article", f"Article {idx_art + 1}"))
+
+      if univers == "print":
+        st.session_state[f"metier_{idx_art}"] = (
+            "📄 Print, Papeterie & Signalétique (Catalogue APEX)"
+        )
+        st.session_state[f"cat_print_{idx_art}"] = (
+            "➕ Autre / Produit hors catalogue (Saisie libre)"
+        )
+        st.session_state[f"ref_libre_{idx_art}"] = nom_val
+        st.session_state[f"qte_print_{idx_art}"] = qte_val
+        st.session_state[f"px_libre_{idx_art}"] = px_val
+        st.session_state[f"rem_print_{idx_art}"] = rem_val
+      else:
+        st.session_state[f"metier_{idx_art}"] = (
+            "👕 Textile & Marquage (DTF / Broderie)"
+        )
+        sans_m = bool(art.get("sans_marquage", False))
+        marqs = art.get("marquages", [])
+        st.session_state[f"sans_marq_{idx_art}"] = sans_m
+        st.session_state[f"nom_textile_{idx_art}"] = nom_val
+        st.session_state[f"qte_textile_{idx_art}"] = qte_val
+        st.session_state[f"px_textile_{idx_art}"] = px_val
+        st.session_state[f"rem_{idx_art}"] = rem_val
+
+        if not sans_m and marqs:
+          nb_m = max(1, min(4, len(marqs)))
+          st.session_state[f"nb_m_textile_{idx_art}"] = nb_m
+          for m_idx in range(nb_m):
+            m_info = marqs[m_idx]
+            if "technique" in m_info:
+              st.session_state[f"t_marq_{idx_art}_{m_idx}"] = m_info[
+                  "technique"
+              ]
+            if "emplacement" in m_info:
+              st.session_state[f"emp_{idx_art}_{m_idx}"] = m_info[
+                  "emplacement"
+              ]
+
+        ens_opt = bool(art.get("option_ensachage", False))
+        st.session_state[f"ens_{idx_art}"] = ens_opt
+        if ens_opt and art.get("type_sachet"):
+          st.session_state[f"tsach_{idx_art}"] = art.get("type_sachet")
+        st.session_state[f"ass_{idx_art}"] = bool(
+            art.get("option_assurance", False)
+        )
+        st.session_state[f"stock_{idx_art}"] = bool(
+            art.get("option_stockage", False)
+        )
+    else:
+      st.session_state[f"metier_{idx_art}"] = (
+          "👕 Textile & Marquage (DTF / Broderie)"
+      )
+      st.session_state[f"qte_textile_{idx_art}"] = 0
+      st.session_state[f"qte_print_{idx_art}"] = 0
+      st.session_state[f"rem_{idx_art}"] = 0.0
+      st.session_state[f"ens_{idx_art}"] = False
+      st.session_state[f"ass_{idx_art}"] = False
+      st.session_state[f"stock_{idx_art}"] = False
 
 st.sidebar.title("📋 Infos Client & Expédition")
 
@@ -868,7 +949,6 @@ if st.sidebar.button("🔍 Rechercher le client via le SIRET"):
     else:
       st.sidebar.warning("⚠️ Aucun client trouvé dans HubSpot avec ce SIRET.")
 
-# Widgets liés aux clés du session_state pour forcer la mise à jour graphique
 client_nom = st.sidebar.text_input("Nom du Client", key="client_nom_val")
 client_entreprise = st.sidebar.text_input(
     "Société / Entreprise", key="client_entreprise_val"
@@ -925,19 +1005,9 @@ if df_catalogue is None:
       " dossier."
   )
 
-# Récupération optionnelle des articles chargés en cas de duplication
-articles_dupliques_session = st.session_state.get("articles_dupliques", [])
-
 for i in range(10):
   with onglets[i]:
     st.subheader(f"Configuration de l'Article {i+1}")
-
-    # Valeurs par défaut pour une éventuelle duplication
-    def_item = (
-        articles_dupliques_session[i]
-        if i < len(articles_dupliques_session)
-        else {}
-    )
 
     metier_type = st.radio(
         f"Univers / Métier pour l'Article {i+1}",
@@ -952,29 +1022,26 @@ for i in range(10):
     if "Textile" in metier_type:
       sans_marquage = st.checkbox(
           f"Vêtement sans marquage (fourniture seule) {i+1}",
-          value=def_item.get("sans_marquage", False),
+          value=False,
           key=f"sans_marq_{i}",
       )
       col1, col2 = st.columns(2)
       with col1:
         nom_article = st.text_input(
             f"Référence / Nom du vêtement {i+1}",
-            value=def_item.get(
-                "nom_article",
-                "T-Shirt 100% coton bio" if i == 0 else f"Vêtement {i+1}",
-            ),
+            value="T-Shirt 100% coton bio" if i == 0 else f"Vêtement {i+1}",
             key=f"nom_textile_{i}",
         )
         qte = st.number_input(
             f"Quantité (pcs) {i+1}",
             min_value=0,
-            value=int(def_item.get("quantite", 10 if i == 0 else 0)),
+            value=10 if i == 0 else 0,
             key=f"qte_textile_{i}",
         )
         prix_vetement_ht = st.number_input(
             f"Prix unitaire HT support (€) {i+1}",
             min_value=0.0,
-            value=float(def_item.get("prix_vet_unit", 4.92)),
+            value=4.92,
             format="%.2f",
             key=f"px_textile_{i}",
         )
@@ -1010,7 +1077,7 @@ for i in range(10):
                       "Casquettes / Bonnets",
                       "Manche (8x5 cm)",
                       "Pantalon / Poche",
-                      "+ Perso. Nom (Cœur)",                      
+                      "+ Perso. Nom (Cœur)",
                   ],
                   key=f"emp_{i}_{m}",
               )
@@ -1025,7 +1092,10 @@ for i in range(10):
                       "Manche (9x8 cm)",
                       "+ Personnalisation Nom",
                       "Casquettes (9*6cm)",
-                      "Bagagerie 20*15cm ou parapluie 9x8 cm ou poche pantalon 9*8cm"
+                      (
+                          "Bagagerie 20*15cm ou parapluie 9x8 cm ou poche"
+                          " pantalon 9*8cm"
+                      ),
                   ],
                   key=f"emp_{i}_{m}",
               )
@@ -1033,7 +1103,7 @@ for i in range(10):
 
       option_ensachage = st.checkbox(
           f"Option ensachage individuel {i+1}",
-          value=def_item.get("option_ensachage", False),
+          value=False,
           key=f"ens_{i}",
       )
       type_sachet = (
@@ -1047,19 +1117,19 @@ for i in range(10):
       )
       option_assurance = st.checkbox(
           f"Option assurance garantie textile {i+1}",
-          value=def_item.get("option_assurance", False),
+          value=False,
           key=f"ass_{i}",
       )
       option_stockage = st.checkbox(
           f"Option stockage + picking {i+1}",
-          value=def_item.get("option_stockage", False),
+          value=False,
           key=f"stock_{i}",
       )
       remise_fidelite = st.number_input(
           f"Réduction fidélité (%) {i+1}",
           min_value=0.0,
           max_value=100.0,
-          value=float(def_item.get("remise_fidelite", 0.0)),
+          value=0.0,
           key=f"rem_{i}",
       )
 
@@ -1214,13 +1284,6 @@ for i in range(10):
             "option_stockage": False,
             "remise_fidelite": remise_fidelite,
         })
-
-# --- NETTOYAGE DE LA SESSION DE DUPLICATION APRÈS LECTURE ---
-if (
-    "articles_dupliques" in st.session_state
-    and st.session_state["articles_dupliques"]
-):
-  st.session_state["articles_dupliques"] = []
 
 # --- CALCUL DES QUANTITÉS CUMULÉES ---
 quantites_cumulees_marquages = {}
@@ -1546,12 +1609,15 @@ with onglets[10]:
             f.write(logo_file.getbuffer())
 
         header_text = Paragraph(
-            "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE, EPI</b><br/>"
-            "RCS Vesoul 133 310 086 00011 - Société au capital de 1000 €<br/>"
+            "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE,"
+            " EPI</b><br/>"
+            "RCS Vesoul 133 310 086 00011 - Société au capital de 1000"
+            " €<br/>"
             "1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
-            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email : contact@apex-bc.fr",
+            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email :"
+            " contact@apex-bc.fr",
             style_sub,
-            )
+        )
         if logo_path and os.path.exists(logo_path):
           img_logo = RLImage(logo_path, width=120, height=50)
           t_header = Table([[img_logo, header_text]], colWidths=[130, 410])
@@ -1972,11 +2038,14 @@ with onglets[11]:
                 else ("logo.jpg" if os.path.exists("logo.jpg") else None)
             )
             header_text = Paragraph(
-            "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE, EPI</b><br/>"
-            "RCS Vesoul 133 310 086 00011 - Société au capital de 1000 €<br/>"
-            "1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
-            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email : contact@apex-bc.fr",
-            style_sub,
+                "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT &"
+                " TEXTILE, EPI</b><br/>"
+                "RCS Vesoul 133 310 086 00011 - Société au capital de 1000"
+                " €<br/>"
+                "1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
+                "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email :"
+                " contact@apex-bc.fr",
+                style_sub,
             )
             if logo_path and os.path.exists(logo_path):
               img_logo = RLImage(logo_path, width=120, height=50)
@@ -2087,15 +2156,19 @@ with onglets[11]:
                         "",
                     ])
 
-                  for m in item.get("marquages_calcules", []):
+                  marquages_restores = item.get(
+                      "marquages_calcules",
+                      item.get("marquages_calculés", []),
+                  )
+                  for m in marquages_restores:
                     table_data.append([
                         Paragraph(
                             f"&nbsp;&nbsp;&bull; Marquage : {m.get('nom', '')}",
                             style_cell,
                         ),
                         str(q),
-                        f"{m.get('tarif', 0):.2f} €",
-                        f"{m.get('tarif', 0) * q:.2f} €",
+                        f"{float(m.get('tarif', 0)):.2f} €",
+                        f"{float(m.get('tarif', 0)) * q:.2f} €",
                     ])
 
                   if item.get("option_ensachage", False):
@@ -2131,6 +2204,8 @@ with onglets[11]:
                         f"{item.get('coût_stockage_unit', 0):.2f} €",
                         f"{item.get('coût_stockage_unit', 0) * q:.2f} €",
                     ])
+
+                  table_data.append(["", "", "", ""])
                 has_items = True
               except Exception as e_json:
                 print(f"Erreur lecture JSON: {e_json}")
@@ -2210,23 +2285,25 @@ with onglets[11]:
             st.error(f"❌ Erreur lors de la régénération : {e_reg}")
 
     if st.button("🚀 Charger ce devis dans les articles"):
-      st.session_state["client_entreprise_val"] = str(
+      st.session_state["pending_client_entreprise_val"] = str(
           ligne_selectionnee.get("Entreprise", "")
       )
-      st.session_state["client_nom_val"] = str(
+      st.session_state["pending_client_nom_val"] = str(
           ligne_selectionnee.get("Client", "")
       )
-      st.session_state["client_email_val"] = str(
+      st.session_state["pending_client_email_val"] = str(
           ligne_selectionnee.get("Email", "")
       )
-      st.session_state["client_tel_val"] = str(
+      st.session_state["pending_client_tel_val"] = str(
           ligne_selectionnee.get("Telephone", "")
       )
 
       lignes_json = ligne_selectionnee.get("Lignes_Articles", "")
       if pd.notna(lignes_json) and str(lignes_json).strip():
         try:
-          st.session_state["articles_dupliques"] = json.loads(lignes_json)
+          st.session_state["pending_articles_dupliques"] = json.loads(
+              lignes_json
+          )
         except Exception:
           pass
 
