@@ -686,7 +686,7 @@ def obtenir_tarif_broderie_unitaire(emplacement, qte_totale):
           (11, 8.23),
           (23, 7.91),
           (47, 7.35),
-          (95, 6.47),
+          (95, 5.3),
           (251, 5.23),
           (503, 4.51),
           (1007, 3.91),
