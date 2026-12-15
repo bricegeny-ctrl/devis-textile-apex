@@ -221,8 +221,8 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     }
 
     # 1. Recherche ou création du client dans Pennylane
-    customer_id = None
-    nom_recherche = entreprise.strip().lower()
+        customer_id = None
+        nom_recherche = entreprise.strip().lower()
 
     try:
         resp_cust = requests.get(
