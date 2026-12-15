@@ -433,7 +433,9 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
         if adresse_propre.endswith(suffixe):
             adresse_propre = adresse_propre[: -len(suffixe)].strip()
 
-    # Dans l'API Pennylane v2, le SIRET/SIREN s'appelle 'reg_no' (pas 'siret')
+    # Dans Pennylane v2, reg_no correspond au SIREN (9 premiers chiffres) et emails est une liste
+    siren_9 = (siret_14 or siret_cible)[:9] if (siret_14 or siret_cible) else ""
+
     payload_company = {
         "name": entreprise.strip(),
         "customer_type": "company",
@@ -444,12 +446,10 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
             "country_alpha2": "FR",
         },
     }
-    if siret_14:
-        payload_company["reg_no"] = siret_14
-    elif siret_cible:
-        payload_company["reg_no"] = siret_cible
+    if len(siren_9) == 9:
+        payload_company["reg_no"] = siren_9
     if email_val:
-        payload_company["email"] = email_val
+        payload_company["emails"] = [email_val]
     if tel_final:
         payload_company["phone"] = tel_final
 
