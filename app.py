@@ -200,14 +200,14 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
 # --- INTÉGRATION PENNYLANE (PROFORMA / DEVIS) ---
 def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
   api_key = st.secrets.get("PENNYLANE_API_KEY", "")
-  num_devis = str(ligne_devis.get("Numero_Devis", ""))
+  num_devis = str(ligne_devis.get("Numero_Devis", "")).strip()
   entreprise = str(
       ligne_devis.get("Entreprise", "") or ligne_devis.get("Client", "Client")
   ).strip()
   total_ht = float(ligne_devis.get("Total_HT", 0) or 0)
   reglement = str(
       ligne_devis.get("Mode_Reglement", "Virement bancaire 30 jours")
-  )
+  ).strip()
 
   if not api_key:
     return (
@@ -220,7 +220,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
       "Content-Type": "application/json",
   }
 
-  # 1. Recherche d'un client existant par nom ou création minimale si absent
+  # 1. Recherche ou création du client dans Pennylane
   customer_id = None
   try:
     resp_cust = requests.get(
@@ -230,7 +230,13 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
         timeout=10,
     )
     if resp_cust.status_code == 200:
-      customers = resp_cust.json().get("items") or resp_cust.json().get("customers") or []
+      data_c = resp_cust.json()
+      customers = (
+          data_c.get("items")
+          or data_c.get("customers")
+          or data_c.get("data")
+          or []
+      )
       for c in customers:
         nom_c = str(c.get("name", "")).strip().lower()
         if entreprise and nom_c == entreprise.lower():
@@ -238,23 +244,26 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
           break
 
     if not customer_id and entreprise:
-      payload_cust = {
-          "name": entreprise,
-          "customer_type": "company",
-      }
-      resp_create_c = requests.post(
-          f"{PENNYLANE_API_BASE}/customers",
-          headers=headers,
-          json=payload_cust,
-          timeout=10,
-      )
-      if resp_create_c.status_code in [200, 201]:
-        c_data = resp_create_c.json()
-        customer_id = (c_data.get("customer") or c_data).get("id")
+      for payload_cust in [
+          {"name": entreprise, "customer_type": "company"},
+          {"name": entreprise},
+      ]:
+        resp_create_c = requests.post(
+            f"{PENNYLANE_API_BASE}/customers",
+            headers=headers,
+            json=payload_cust,
+            timeout=10,
+        )
+        if resp_create_c.status_code in [200, 201]:
+          c_data = resp_create_c.json()
+          c_obj = c_data.get("customer") or c_data.get("data") or c_data
+          customer_id = c_obj.get("id")
+          if customer_id:
+            break
   except Exception:
     pass
 
-  # 2. Construction des lignes du devis
+  # 2. Construction des lignes au format attendu par Pennylane v2
   lignes_payload = []
   lignes_json = ligne_devis.get("Lignes_Articles", "")
   if pd.notna(lignes_json) and str(lignes_json).strip():
@@ -263,13 +272,14 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
       for item in items:
         q = int(item.get("quantite", 1) or 1)
         px_unit = float(item.get("prix_vet_unit", 0) or 0)
-        nom_art = str(item.get("nom_article", "Article"))
-        lignes_payload.append({
-            "label": nom_art,
-            "quantity": q,
-            "raw_currency_unit_price": round(px_unit, 4),
-            "vat_rate": "FR_200",
-        })
+        nom_art = str(item.get("nom_article", "Article")).strip() or "Article"
+        if q > 0:
+          lignes_payload.append({
+              "label": nom_art,
+              "quantity": q,
+              "raw_currency_unit_price": f"{px_unit:.4f}",
+              "vat_rate": "FR_200",
+          })
     except Exception:
       pass
 
@@ -277,14 +287,14 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     lignes_payload.append({
         "label": f"Proforma devis {num_devis} ({reglement})",
         "quantity": 1,
-        "raw_currency_unit_price": round(total_ht, 2),
+        "raw_currency_unit_price": f"{total_ht:.2f}",
         "vat_rate": "FR_200",
     })
   elif echeancier_note:
     lignes_payload.append({
-        "label": f"Conditions / Échéancier : {echeancier_note}",
+        "label": f"Échéancier / Règlement : {echeancier_note}",
         "quantity": 1,
-        "raw_currency_unit_price": 0.0,
+        "raw_currency_unit_price": "0.00",
         "vat_rate": "FR_200",
     })
 
@@ -306,7 +316,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     )
     if resp.status_code in [200, 201]:
       data_resp = resp.json()
-      quote_obj = data_resp.get("quote") or data_resp
+      quote_obj = data_resp.get("quote") or data_resp.get("data") or data_resp
       quote_id = quote_obj.get("id") or "créé"
       return (
           True,
