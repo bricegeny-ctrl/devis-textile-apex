@@ -221,7 +221,10 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
   }
 
   # 1. Recherche ou création du client dans Pennylane
+ # 1. Recherche ou création du client dans Pennylane
   customer_id = None
+  nom_recherche = entreprise.strip().lower()
+
   try:
     resp_cust = requests.get(
         f"{PENNYLANE_API_BASE}/customers",
@@ -239,29 +242,42 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
       )
       for c in customers:
         nom_c = str(c.get("name", "")).strip().lower()
-        if entreprise and nom_c == entreprise.lower():
+        if nom_recherche and (
+            nom_c == nom_recherche or nom_recherche in nom_c
+        ):
           customer_id = c.get("id")
           break
 
     if not customer_id and entreprise:
-      for payload_cust in [
-          {"name": entreprise, "customer_type": "company"},
-          {"name": entreprise},
-      ]:
-        resp_create_c = requests.post(
-            f"{PENNYLANE_API_BASE}/customers",
-            headers=headers,
-            json=payload_cust,
-            timeout=10,
+      payload_cust = {
+          "name": entreprise,
+          "customer_type": "company",
+      }
+      resp_create_c = requests.post(
+          f"{PENNYLANE_API_BASE}/customers",
+          headers=headers,
+          json=payload_cust,
+          timeout=10,
+      )
+      if resp_create_c.status_code in [200, 201]:
+        c_data = resp_create_c.json()
+        c_obj = c_data.get("customer") or c_data.get("data") or c_data
+        customer_id = c_obj.get("id")
+      else:
+        return (
+            False,
+            f"Impossible de créer le client '{entreprise}' dans Pennylane"
+            f" ({resp_create_c.status_code}) : {resp_create_c.text}",
         )
-        if resp_create_c.status_code in [200, 201]:
-          c_data = resp_create_c.json()
-          c_obj = c_data.get("customer") or c_data.get("data") or c_data
-          customer_id = c_obj.get("id")
-          if customer_id:
-            break
-  except Exception:
-    pass
+  except Exception as exc:
+    return False, f"Erreur lors de la recherche/création client : {exc}"
+
+  if not customer_id:
+    return (
+        False,
+        "Aucun `customer_id` trouvé ou créé pour le devis"
+        f" {num_devis} (client lu : '{entreprise}').",
+    )
 
   # 2. Construction des lignes (Standard Invoice Line)
   lignes_payload = []
