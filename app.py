@@ -589,21 +589,20 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
             "vat_rate": "FR_200",
         })
 
-    note_reglement = (echeancier_note or reglement or "").strip()
+   note_reglement = (echeancier_note or reglement or "").strip()
     today_str = datetime.now().strftime("%Y-%m-%d")
-    ref_proforma = f"PROFORMA - {num_devis}" if num_devis else f"PROFORMA - {today_str}"
-    texte_notes = f"PROFORMA (Devis réf. {num_devis})" if num_devis else "PROFORMA"
-    if note_reglement:
-        texte_notes = f"{texte_notes} | Conditions / Échéancier : {note_reglement}"
+    objet_proforma = f"PROFORMA — Devis {num_devis}" if num_devis else "PROFORMA"
+    pied_page = f"Conditions / Échéancier : {note_reglement}" if note_reglement else ""
 
     payload = {
         "date": today_str,
         "deadline": today_str,
-        "reference": ref_proforma,
-        "notes": texte_notes,
+        "pdf_invoice_subject": objet_proforma,
         "invoice_lines": lignes_payload,
         "customer_id": customer_id,
     }
+    if pied_page:
+        payload["pdf_invoice_free_text"] = pied_page
 
     try:
         resp = requests.post(
