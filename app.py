@@ -19,7 +19,48 @@ RIB_APEX = (
     "RIB / IBAN : FR76 1027 8080 0400 0212 6910 264 — BIC : CMCIFR2A — Dom."
     " CCM Marnay — Tit. APEX BUSINESS & COM"
 )
+PENNYLANE_API_BASE = "https://app.pennylane.com/api/external/v2"
+
 st.set_page_config(page_title="Gestionnaire de Devis - APEX", layout="wide")
+
+
+def obtenir_utilisateur_et_role():
+  email_connecte = ""
+  nom_connecte = ""
+
+  try:
+    if getattr(st, "user", None) and getattr(st.user, "is_logged_in", False):
+      email_connecte = (getattr(st.user, "email", "") or "").strip().lower()
+      nom_connecte = (getattr(st.user, "name", "") or "").strip()
+  except Exception:
+    pass
+
+  if not email_connecte:
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("🔐 Session & Droits")
+    profil_choisi = st.sidebar.selectbox(
+        "Utilisateur connecté",
+        ["Brice Geny (Admin)", "Utilisateur standard"],
+        key="select_profil_session",
+    )
+    if profil_choisi.startswith("Brice Geny"):
+      nom_connecte = "Brice Geny"
+      email_connecte = "contact@apex-bc.fr"
+    else:
+      nom_connecte = st.sidebar.text_input(
+          "Nom / Identifiant utilisateur",
+          value="Utilisateur standard",
+          key="input_nom_utilisateur",
+      ).strip()
+
+  est_admin = nom_connecte.lower() == "brice geny" or email_connecte in {
+      "contact@apex-bc.fr",
+      "brice.geny@apex-bc.fr",
+  }
+  return nom_connecte, email_connecte, est_admin
+
+
+utilisateur_nom, utilisateur_email, est_admin = obtenir_utilisateur_et_role()
 
 
 def obtenir_prochain_numero_devis():
@@ -148,12 +189,97 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
             else (
                 entetes.index("Statut du Devis") + 1
                 if "Statut du Devis" in entetes
-                else 9
+                else 12
             )
         )
         sheet.update_cell(cellule_num.row, col_idx, nouveau_statut)
     except Exception as e:
       st.error(f"❌ Erreur lors de la mise à jour du statut dans GSheets : {e}")
+
+
+# --- INTÉGRATION PENNYLANE (PROFORMA / DEVIS) ---
+def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
+  api_key = st.secrets.get("PENNYLANE_API_KEY", "")
+  num_devis = str(ligne_devis.get("Numero_Devis", ""))
+  entreprise = str(ligne_devis.get("Entreprise", "") or ligne_devis.get("Client", "Client"))
+  total_ht = float(ligne_devis.get("Total_HT", 0) or 0)
+  reglement = str(ligne_devis.get("Mode_Reglement", "Virement bancaire 30 jours"))
+
+  lignes_payload = []
+  lignes_json = ligne_devis.get("Lignes_Articles", "")
+  if pd.notna(lignes_json) and str(lignes_json).strip():
+    try:
+      items = json.loads(lignes_json)
+      for item in items:
+        q = int(item.get("quantite", 1) or 1)
+        px_unit = float(item.get("prix_vet_unit", 0) or 0)
+        nom_art = str(item.get("nom_article", "Article"))
+        lignes_payload.append({
+            "label": nom_art,
+            "quantity": q,
+            "unit_price_before_tax": round(px_unit, 4),
+            "vat_rate": "FR_200",
+        })
+    except Exception:
+      pass
+
+  if not lignes_payload:
+    lignes_payload.append({
+        "label": f"Proforma liée au devis {num_devis} - {entreprise}",
+        "quantity": 1,
+        "unit_price_before_tax": round(total_ht, 2),
+        "vat_rate": "FR_200",
+    })
+
+  note_complete = (
+      f"Proforma issue du devis {num_devis} | Règlement : {reglement}"
+      + (f" | Échéancier : {echeancier_note}" if echeancier_note else "")
+  )
+
+  if not api_key:
+    return (
+        False,
+        "Clé `PENNYLANE_API_KEY` absente dans `st.secrets`. Ajoute-la pour"
+        f" pousser le devis {num_devis} ({entreprise}) vers Pennylane.",
+    )
+
+  headers = {
+      "Authorization": f"Bearer {api_key}",
+      "Content-Type": "application/json",
+  }
+  payload = {
+      "label": f"PROFORMA - Devis {num_devis} - {entreprise}",
+      "description": note_complete,
+      "date": datetime.now().strftime("%Y-%m-%d"),
+      "line_items": lignes_payload,
+  }
+
+  try:
+    resp = requests.post(
+        f"{PENNYLANE_API_BASE}/quotes",
+        headers=headers,
+        json=payload,
+        timeout=10,
+    )
+    if resp.status_code in [200, 201]:
+      data_resp = resp.json()
+      quote_id = (
+          data_resp.get("quote", {}).get("id")
+          or data_resp.get("id")
+          or "créé"
+      )
+      return (
+          True,
+          f"Document créé dans Pennylane (Réf. {quote_id}) pour le devis"
+          f" {num_devis}. Tu peux maintenant y ajuster l'échéancier puis"
+          " générer le BL et la facture définitive.",
+      )
+    return (
+        False,
+        f"Erreur API Pennylane ({resp.status_code}) : {resp.text}",
+    )
+  except Exception as exc:
+    return False, f"Erreur technique lors de l'appel Pennylane : {exc}"
 
 
 # --- MOTEUR DE LECTURE EXCEL INTELLIGENT ---
@@ -1884,63 +2010,72 @@ with onglets[11]:
   df_crm = charger_crm_gsheets()
 
   if not df_crm.empty:
-    st.write(
-        "Modifiez le statut d'un devis pour synchroniser automatiquement avec"
-        " HubSpot et Google Sheets :"
-    )
-
     colonne_statut = (
         "Statut" if "Statut" in df_crm.columns else "Statut du Devis"
     )
 
-    column_config_dict = {
-        colonne_statut: st.column_config.SelectboxColumn(
-            "Statut du Devis",
-            help="Statut synchronisé avec HubSpot et Google Sheets",
-            options=[
-                "En cours",
-                "Envoyé",
-                "Accepté (Gagné)",
-                "Refusé (Perdu)",
-            ],
-            required=False,
+    if est_admin:
+      st.write(
+          "Modifiez le statut d'un devis pour synchroniser automatiquement avec"
+          " HubSpot et Google Sheets :"
+      )
+
+      column_config_dict = {
+          colonne_statut: st.column_config.SelectboxColumn(
+              "Statut du Devis",
+              help="Statut synchronisé avec HubSpot et Google Sheets",
+              options=[
+                  "En cours",
+                  "Envoyé",
+                  "Accepté (Gagné)",
+                  "Refusé (Perdu)",
+              ],
+              required=False,
+          )
+      }
+
+      if "Total_HT" in df_crm.columns:
+        column_config_dict["Total_HT"] = st.column_config.NumberColumn(
+            "Total_HT", format="%.2f €"
         )
-    }
+      if "Total_TTC" in df_crm.columns:
+        column_config_dict["Total_TTC"] = st.column_config.NumberColumn(
+            "Total_TTC", format="%.2f €"
+        )
 
-    if "Total_HT" in df_crm.columns:
-      column_config_dict["Total_HT"] = st.column_config.NumberColumn(
-          "Total_HT", format="%.2f €"
+      edited_df = st.data_editor(
+          df_crm,
+          column_config=column_config_dict,
+          disabled=[
+              col
+              for col in df_crm.columns
+              if col not in [colonne_statut, "Commercial"]
+          ],
+          use_container_width=True,
+          key="crm_editor",
       )
-    if "Total_TTC" in df_crm.columns:
-      column_config_dict["Total_TTC"] = st.column_config.NumberColumn(
-          "Total_TTC", format="%.2f €"
+
+      if st.button("💾 Enregistrer et synchroniser HubSpot"):
+        for idx, row in edited_df.iterrows():
+          ancien_statut = df_crm.loc[
+              df_crm["Numero_Devis"] == row["Numero_Devis"], colonne_statut
+          ].values[0]
+          nouveau_statut = row[colonne_statut]
+          if ancien_statut != nouveau_statut:
+            deal_id = row.get("Deal_ID")
+            if pd.notna(deal_id) and str(deal_id).strip() != "":
+              mettre_a_jour_statut_deal_hubspot(deal_id, nouveau_statut)
+            mettre_a_jour_statut_gsheets(row["Numero_Devis"], nouveau_statut)
+        st.success("✅ Statuts mis à jour et synchronisés avec succès !")
+        st.rerun()
+    else:
+      # Utilisateur simple : affichage limité aux colonnes A à M (index 0 à 12)
+      df_crm_limite = df_crm.iloc[:, :13].copy()
+      st.info(
+          "🔒 Accès standard : affichage limité aux colonnes A à M du tableau"
+          " CRM."
       )
-
-    edited_df = st.data_editor(
-        df_crm,
-        column_config=column_config_dict,
-        disabled=[
-            col
-            for col in df_crm.columns
-            if col not in [colonne_statut, "Commercial"]
-        ],
-        use_container_width=True,
-        key="crm_editor",
-    )
-
-    if st.button("💾 Enregistrer et synchroniser HubSpot"):
-      for idx, row in edited_df.iterrows():
-        ancien_statut = df_crm.loc[
-            df_crm["Numero_Devis"] == row["Numero_Devis"], colonne_statut
-        ].values[0]
-        nouveau_statut = row[colonne_statut]
-        if ancien_statut != nouveau_statut:
-          deal_id = row.get("Deal_ID")
-          if pd.notna(deal_id) and str(deal_id).strip() != "":
-            mettre_a_jour_statut_deal_hubspot(deal_id, nouveau_statut)
-          mettre_a_jour_statut_gsheets(row["Numero_Devis"], nouveau_statut)
-      st.success("✅ Statuts mis à jour et synchronisés avec succès !")
-      st.rerun()
+      st.dataframe(df_crm_limite, use_container_width=True)
 
     st.markdown("---")
     st.subheader("🔁 Actions sur un devis (Duplication & Téléchargement PDF)")
@@ -2311,6 +2446,47 @@ with onglets[11]:
           f"✅ Devis {devis_a_dupliquer} chargé avec succès ! Redirection..."
       )
       st.rerun()
+
+    st.markdown("---")
+    st.subheader("🧾 Facture Proforma Pennylane (Réservé Admin)")
+
+    if not est_admin:
+      st.info(
+          "🔒 La génération d'une proforma depuis un devis Accepté (Gagné)"
+          " est réservée à l'administrateur (Brice Geny)."
+      )
+    else:
+      devis_gagnes = df_crm[df_crm[colonne_statut] == "Accepté (Gagné)"]
+      if devis_gagnes.empty:
+        st.info(
+            "Aucun devis au statut 'Accepté (Gagné)' disponible pour générer"
+            " une proforma."
+        )
+      else:
+        devis_proforma_sel = st.selectbox(
+            "Sélectionner un devis Accepté (Gagné)",
+            devis_gagnes["Numero_Devis"].tolist(),
+            key="select_proforma_admin",
+        )
+        ligne_proforma = devis_gagnes[
+            devis_gagnes["Numero_Devis"] == devis_proforma_sel
+        ].iloc[0]
+        echeancier_note = st.text_input(
+            "Note d'échéancier / acompte (modifiable dans Pennylane)",
+            value=str(ligne_proforma.get("Mode_Reglement", "")),
+            key="input_echeancier_proforma",
+        )
+        if st.button("🧾 Générer la proforma dans Pennylane"):
+          if not est_admin:
+            st.error("⛔ Action refusée : droits administrateur requis.")
+          else:
+            ok_pl, msg_pl = envoyer_proforma_pennylane(
+                ligne_proforma, echeancier_note=echeancier_note
+            )
+            if ok_pl:
+              st.success(f"✅ {msg_pl}")
+            else:
+              st.warning(f"⚠️ {msg_pl}")
   else:
     st.info(
         "Aucun devis dans le CRM pour le moment. Générez votre premier devis"
