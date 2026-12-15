@@ -509,84 +509,101 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
             f" (client lu : '{entreprise}').",
         )
 
-    # 2. Construction des lignes (Articles + Marquage / Broderie, sans mettre le règlement en article)
+    # 2. Construction des lignes (Articles + Marquages / Broderie calés sur le HT du devis)
     lignes_payload = []
     lignes_json = ligne_devis.get("Lignes_Articles", "")
+    items = []
     if pd.notna(lignes_json) and str(lignes_json).strip():
         try:
-            items = json.loads(lignes_json)
-            st.json(items)
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                q = int(item.get("quantite", 1) or 1)
-                px_unit = float(item.get("prix_vet_unit", 0) or 0)
-                nom_art = str(item.get("nom_article", "Article")).strip() or "Article"
-                if q > 0:
-                    lignes_payload.append({
-                        "label": nom_art,
-                        "quantity": q,
-                        "unit": "piece",
-                        "raw_currency_unit_price": f"{px_unit:.2f}",
-                        "vat_rate": "FR_200",
-                    })
-
-                # Recherche souple d'un coût unitaire ou total de marquage / broderie dans l'item
-                px_marq_unit = 0.0
-                px_marq_total = 0.0
-                for k, v in item.items():
-                    k_low = str(k).lower()
-                    if v in (None, "", "nan"):
-                        continue
-                    try:
-                        val_num = float(str(v).replace(",", ".").strip())
-                    except Exception:
-                        continue
-                    if val_num <= 0:
-                        continue
-                    if any(mot in k_low for mot in ["marq", "brod", "dtf", "serig", "grav", "floc"]):
-                        if "unit" in k_low or "pu" in k_low:
-                            px_marq_unit = max(px_marq_unit, val_num)
-                        elif "total" in k_low or "cout" in k_low or "prix" in k_low or "montant" in k_low:
-                            px_marq_total = max(px_marq_total, val_num)
-
-                # Libellé descriptif éventuel du marquage / broderie
-                labels_marq = []
-                for k, v in item.items():
-                    k_low = str(k).lower()
-                    if any(mot in k_low for mot in ["marq", "brod", "dtf", "serig", "grav", "floc", "technique", "emplacement", "position"]):
-                        if v is not None and str(v).strip() and str(v).strip().lower() != "nan":
-                            txt_v = str(v).strip()
-                            if txt_v.lower() not in ("true", "false", "none", "0", "0.0"):
-                                labels_marq.append(txt_v)
-
-                desc_marq = " - ".join(dict.fromkeys(labels_marq)) if labels_marq else "Marquage / Broderie"
-
-                if px_marq_unit > 0 and q > 0:
-                    lignes_payload.append({
-                        "label": f"{desc_marq} — {nom_art}",
-                        "quantity": q,
-                        "unit": "piece",
-                        "raw_currency_unit_price": f"{px_marq_unit:.2f}",
-                        "vat_rate": "FR_200",
-                    })
-                elif px_marq_total > 0:
-                    lignes_payload.append({
-                        "label": f"{desc_marq} — {nom_art}",
-                        "quantity": 1,
-                        "unit": "piece",
-                        "raw_currency_unit_price": f"{px_marq_total:.2f}",
-                        "vat_rate": "FR_200",
-                    })
+            parsed = json.loads(lignes_json)
+            if isinstance(parsed, list):
+                items = [x for x in parsed if isinstance(x, dict)]
         except Exception:
-            pass
+            items = []
+
+    # Récupération du total HT cible du devis depuis ligne_devis si disponible
+    total_cible_ht = 0.0
+    for col_ht in ["Total_HT", "total_ht", "Montant_HT", "montant_ht", "Total HT"]:
+        if col_ht in ligne_devis and pd.notna(ligne_devis.get(col_ht)):
+            try:
+                val_ht = float(str(ligne_devis.get(col_ht)).replace("€", "").replace(" ", "").replace(",", ".").strip())
+                if val_ht > 0:
+                    total_cible_ht = val_ht
+                    break
+            except Exception:
+                pass
+    if total_cible_ht <= 0 and float(total_ht or 0) > 0:
+        total_cible_ht = float(total_ht)
+
+    total_vetements_ht = 0.0
+    liste_marquages = []
+
+    for item in items:
+        q = int(item.get("quantite", 1) or 1)
+        px_unit = float(item.get("prix_vet_unit", 0) or 0)
+        nom_art = str(item.get("nom_article", "Article")).strip() or "Article"
+
+        if q > 0:
+            total_vetements_ht += q * px_unit
+            lignes_payload.append({
+                "label": nom_art,
+                "quantity": q,
+                "unit": "piece",
+                "raw_currency_unit_price": f"{px_unit:.2f}",
+                "vat_rate": "FR_200",
+            })
+
+        marquages_item = item.get("marquages") or []
+        if isinstance(marquages_item, list) and not item.get("sans_marquage", False):
+            for m in marquages_item:
+                if not isinstance(m, dict):
+                    continue
+                tech = str(m.get("technique") or "").strip()
+                empl = str(m.get("emplacement") or "").strip()
+                lib_marq = " - ".join([p for p in [tech, empl] if p]) or "Marquage / Broderie"
+                liste_marquages.append({
+                    "label": f"{lib_marq} ({nom_art})",
+                    "qte_ref": max(q, 1),
+                })
+
+    # Écart HT restant (marquages / options) pour atteindre le total HT du devis (ex: 587.10 - 205.85 = 381.25)
+    ecart_marquages_ht = max(0.0, round(total_cible_ht - total_vetements_ht, 2))
+
+    if liste_marquages and ecart_marquages_ht > 0:
+        # Répartition au prorata de la quantité de l'article lié au marquage
+        somme_poids = sum(m["qte_ref"] for m in liste_marquages) or len(liste_marquages)
+        cumul_affecte = 0.0
+
+        for idx_m, m in enumerate(liste_marquages):
+            if idx_m < len(liste_marquages) - 1:
+                part_ligne = round(ecart_marquages_ht * (m["qte_ref"] / somme_poids), 2)
+                cumul_affecte = round(cumul_affecte + part_ligne, 2)
+            else:
+                part_ligne = round(ecart_marquages_ht - cumul_affecte, 2)
+
+            # On met quantity=1 avec le montant total de cette ligne de marquage pour éviter les arrondis unitaires
+            lignes_payload.append({
+                "label": m["label"],
+                "quantity": 1,
+                "unit": "piece",
+                "raw_currency_unit_price": f"{part_ligne:.2f}",
+                "vat_rate": "FR_200",
+            })
+    elif ecart_marquages_ht > 0:
+        lignes_payload.append({
+            "label": f"Marquage / Broderie — Devis {num_devis}",
+            "quantity": 1,
+            "unit": "piece",
+            "raw_currency_unit_price": f"{ecart_marquages_ht:.2f}",
+            "vat_rate": "FR_200",
+        })
 
     if not lignes_payload:
         lignes_payload.append({
             "label": f"PROFORMA — Devis {num_devis}",
             "quantity": 1,
             "unit": "piece",
-            "raw_currency_unit_price": f"{total_ht:.2f}",
+            "raw_currency_unit_price": f"{total_cible_ht:.2f}",
             "vat_rate": "FR_200",
         })
 
