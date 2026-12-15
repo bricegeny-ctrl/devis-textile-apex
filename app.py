@@ -199,30 +199,30 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
 
 # --- INTÉGRATION PENNYLANE (PROFORMA / DEVIS) ---
 def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
-  api_key = st.secrets.get("PENNYLANE_API_KEY", "")
-  num_devis = str(ligne_devis.get("Numero_Devis", "")).strip()
-  entreprise = str(
-      ligne_devis.get("Entreprise", "") or ligne_devis.get("Client", "Client")
-  ).strip()
-  total_ht = float(ligne_devis.get("Total_HT", 0) or 0)
-  reglement = str(
-      ligne_devis.get("Mode_Reglement", "Virement bancaire 30 jours")
-  ).strip()
+    api_key = st.secrets.get("PENNYLANE_API_KEY", "")
+    num_devis = str(ligne_devis.get("Numero_Devis", "")).strip()
+    entreprise = str(
+        ligne_devis.get("Entreprise", "") or ligne_devis.get("Client", "Client")
+    ).strip()
+    total_ht = float(ligne_devis.get("Total_HT", 0) or 0)
+    reglement = str(
+        ligne_devis.get("Mode_Reglement", "Virement bancaire 30 jours")
+    ).strip()
 
-  if not api_key:
-    return (
-        False,
-        "Clé `PENNYLANE_API_KEY` absente dans `st.secrets`.",
-    )
+    if not api_key:
+        return (
+            False,
+            "Clé `PENNYLANE_API_KEY` absente dans `st.secrets`.",
+        )
 
-  headers = {
+    headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
     # 1. Recherche ou création du client dans Pennylane
-        customer_id = None
-        nom_recherche = entreprise.strip().lower()
+    customer_id = None
+    nom_recherche = entreprise.strip().lower()
 
     try:
         resp_cust = requests.get(
