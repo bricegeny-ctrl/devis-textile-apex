@@ -278,6 +278,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
               "label": nom_art,
               "quantity": q,
               "raw_currency_unit_price": round(px_unit, 2),
+              "vat_rate": "FR_200",
           })
     except Exception:
       pass
