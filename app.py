@@ -277,9 +277,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
           lignes_payload.append({
               "label": nom_art,
               "quantity": q,
-              "unit": "piece",
-              "raw_currency_unit_price": round(px_unit, 4),
-              "vat_rate": "FR_200",
+              "raw_currency_unit_price": round(px_unit, 2),
           })
     except Exception:
       pass
@@ -288,9 +286,13 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     lignes_payload.append({
         "label": f"Proforma devis {num_devis} ({reglement})",
         "quantity": 1,
-        "unit": "piece",
         "raw_currency_unit_price": round(total_ht, 2),
-        "vat_rate": "FR_200",
+    })
+  elif echeancier_note:
+    lignes_payload.append({
+        "label": f"Échéancier / Règlement : {echeancier_note}",
+        "quantity": 1,
+        "raw_currency_unit_price": 0.0,
     })
   elif echeancier_note:
     lignes_payload.append({
