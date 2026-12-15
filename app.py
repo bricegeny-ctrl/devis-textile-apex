@@ -875,7 +875,7 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
           frais_prog_broderie_item, float(item.get("frais_prog_broderie", 0.0))
       )
 
-  # Ajout éventuel des frais annexes (programme broderie / dossier / port) si le Total_HT du devis les inclut
+  # Frais de programme broderie uniquement s'ils étaient actifs et non offerts
   cible_ht = round(float(total_ht or 0.0), 2)
   if frais_prog_broderie_item > 0 and round(total_lignes_ht + frais_prog_broderie_item, 2) <= cible_ht + 0.05:
     lignes_payload.append({
@@ -883,17 +883,6 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
         "quantity": 1,
         "unit": "piece",
         "raw_currency_unit_price": f"{frais_prog_broderie_item:.2f}",
-        "vat_rate": "FR_200",
-    })
-    total_lignes_ht += frais_prog_broderie_item
-
-  if cible_ht > 0 and round(cible_ht - total_lignes_ht, 2) >= 0.05:
-    reste = round(cible_ht - total_lignes_ht, 2)
-    lignes_payload.append({
-        "label": "Frais de dossier / livraison",
-        "quantity": 1,
-        "unit": "piece",
-        "raw_currency_unit_price": f"{reste:.2f}",
         "vat_rate": "FR_200",
     })
 
