@@ -515,6 +515,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     if pd.notna(lignes_json) and str(lignes_json).strip():
         try:
             items = json.loads(lignes_json)
+            st.json(items)
             for item in items:
                 if not isinstance(item, dict):
                     continue
