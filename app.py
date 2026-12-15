@@ -1887,4 +1887,1034 @@ with onglets[10]:
       tot_support = q * px_support
 
       marquages_calcules = []
-      tot
+      tot_marquages = 0.0
+
+      if item["type_univers"] == "textile" and not item["sans_marquage"]:
+        for m in item["marquages"]:
+          cle = (m["technique"], m["emplacement"])
+          qte_tot_ref = quantites_cumulees_marquages.get(cle, q)
+          if "Broderie" in m["technique"]:
+            tarif_m_brut = obtenir_tarif_broderie_unitaire(
+                m["emplacement"], qte_tot_ref
+            )
+            has_broderie_global = True
+            quantite_totale_broderie += q
+          else:
+            tarif_m_brut = obtenir_tarif_dtf_unitaire(
+                m["technique"], m["emplacement"], qte_tot_ref
+            )
+
+          tarif_m = tarif_m_brut * (1.0 - taux_remise)
+          tot_marquages += tarif_m * q
+          marquages_calcules.append({
+              "nom": f"{m['technique']} ({m['emplacement']})",
+              "tarif": tarif_m,
+              "tarif_brut": tarif_m_brut,
+          })
+
+      frais_prog_broderie_calcule = (
+          41.0
+          if (has_broderie_global and 2 <= quantite_totale_broderie <= 3)
+          else (
+              23.0
+              if (has_broderie_global and 4 <= quantite_totale_broderie <= 11)
+              else 0.0
+          )
+      )
+
+      frais_prog_broderie = (
+          0.0 if offrir_frais_broderie else frais_prog_broderie_calcule
+      )
+
+      coût_ens_unit = (
+          (
+              1.38
+              if q <= 11
+              else (
+                  1.24
+                  if q <= 24
+                  else (
+                      1.17
+                      if q <= 49
+                      else (
+                          1.11
+                          if q <= 99
+                          else (
+                              1.08 if q <= 249 else (1.06 if q <= 499 else 1.00)
+                          )
+                      )
+                  )
+              )
+          )
+          if item["option_ensachage"]
+          else 0.0
+      )
+      tot_ens = coût_ens_unit * q
+
+      coût_ass_unit = (
+          (
+              3.08
+              if q <= 11
+              else (
+                  2.38
+                  if q <= 24
+                  else (
+                      1.83
+                      if q <= 49
+                      else (
+                          1.25
+                          if q <= 99
+                          else (
+                              0.98
+                              if q <= 249
+                              else (
+                                  0.70
+                                  if q <= 499
+                                  else (0.64 if q <= 999 else 0.61)
+                              )
+                          )
+                      )
+                  )
+              )
+          )
+          if item["option_assurance"]
+          else 0.0
+      )
+      tot_ass = coût_ass_unit * q
+
+      coût_stock_unit = (
+          (
+              1.00
+              if q <= 99
+              else (
+                  0.56
+                  if q <= 249
+                  else (0.50 if q <= 499 else (0.43 if q <= 999 else 0.30))
+              )
+          )
+          if item["option_stockage"]
+          else 0.0
+      )
+      tot_stock = coût_stock_unit * q
+
+      tot_ligne = tot_support + tot_marquages + tot_ens + tot_ass + tot_stock
+      lignes_devis_global.append({
+          **item,
+          "prix_vet_unit": px_support,
+          "prix_original": prix_original,
+          "marquages_calcules": marquages_calcules,
+          "frais_prog_broderie": frais_prog_broderie,
+          "coût_ensachage_unit": coût_ens_unit,
+          "coût_assurance_unit": coût_ass_unit,
+          "coût_stockage_unit": coût_stock_unit,
+          "total_ligne_ht": tot_ligne,
+      })
+
+    sous_total_articles = sum(
+        [item["total_ligne_ht"] for item in lignes_devis_global]
+    )
+    frais_prog_total = (
+        lignes_devis_global[-1]["frais_prog_broderie"]
+        if lignes_devis_global
+        else 0.0
+    )
+    montant_base_port = (
+        sous_total_articles + frais_prog_total + frais_techniques_dossier
+    )
+    frais_port = (
+        0.0
+        if offrir_port
+        else calculer_frais_port(montant_base_port, zone_livraison)
+    )
+    total_general_ht = montant_base_port + frais_port
+    tva = total_general_ht * 0.20
+    total_ttc = total_general_ht + tva
+    quantite_globale_totale = sum(
+        [item["quantite"] for item in lignes_devis_global]
+    )
+    cout_unitaire_moyen = (
+        total_general_ht / quantite_globale_totale
+        if quantite_globale_totale > 0
+        else 0
+    )
+
+    st.write(f"**Quantité globale pièces :** {quantite_globale_totale}")
+    st.write(f"**Sous-Total Articles HT :** {sous_total_articles:.2f} €")
+    if frais_prog_total > 0:
+      st.write(
+          f"**Frais de technique & programme Broderie :**"
+          f" {frais_prog_total:.2f} € HT"
+      )
+    st.write(
+        f"**Frais techniques de dossier :** {frais_techniques_dossier:.2f} € HT"
+    )
+    st.write(
+        f"**Frais de port ({zone_livraison}) :** {frais_port:.2f} € HT"
+        if not offrir_port
+        else "**Frais de port :** Offerts (0.00 €)"
+    )
+    st.markdown(
+        f"### **Total Général HT : {total_general_ht:.2f} €** | **TOTAL TTC"
+        f" (20%) : {total_ttc:.2f} €**"
+    )
+
+    if st.button("📄 Générer le numéro de devis et le PDF"):
+      num_devis = obtenir_prochain_numero_devis()
+
+      if not os.path.exists(PDF_DIR):
+        os.makedirs(PDF_DIR)
+
+      pdf_filename = os.path.join(
+          PDF_DIR, f"Devis_{num_devis.replace('/', '_')}.pdf"
+      )
+      st.session_state["dernier_pdf"] = pdf_filename
+      st.session_state["dernier_num"] = num_devis
+
+      siret_clean = (
+          "".join(filter(str.isdigit, client_siret))[:9]
+          if client_siret
+          else ""
+      )
+
+      # Enregistre les lignes enrichies avec les tarifs exacts calculés
+      lignes_export_str = json.dumps(lignes_devis_global, ensure_ascii=False)
+
+      data_crm = {
+          "Date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+          "Numero_Devis": num_devis,
+          "Commercial": conseiller_nom,
+          "Client": client_nom,
+          "Entreprise": client_entreprise,
+          "SIRET_9": siret_clean,
+          "Email": client_email,
+          "Telephone": client_contact_tel,
+          "Quantite_Totale": quantite_globale_totale,
+          "Total_HT": round(total_general_ht, 2),
+          "Total_TTC": round(total_ttc, 2),
+          "Statut": "En cours",
+          "Mode_Reglement": mode_reglement,
+          "PDF_Path": pdf_filename,
+          "Deal_ID": "",
+          "Lignes_Articles": lignes_export_str,
+      }
+
+      deal_id = synchroniser_avec_hubspot(data_crm)
+      if deal_id:
+        data_crm["Deal_ID"] = deal_id
+
+      enregistrer_dans_crm_gsheets(data_crm)
+
+      try:
+        doc = SimpleDocTemplate(
+            pdf_filename,
+            pagesize=A4,
+            rightMargin=30,
+            leftMargin=30,
+            topMargin=30,
+            bottomMargin=30,
+        )
+        story = []
+        styles = getSampleStyleSheet()
+        style_sub = ParagraphStyle(
+            "SubStyle",
+            parent=styles["Normal"],
+            fontSize=8.5,
+            leading=11,
+            textColor=colors.HexColor("#4a5568"),
+        )
+        style_cell = ParagraphStyle(
+            "Cell", parent=styles["Normal"], fontSize=9, leading=11
+        )
+        style_cell_bold = ParagraphStyle(
+            "CellBold",
+            parent=styles["Normal"],
+            fontSize=9,
+            leading=11,
+            fontName="Helvetica-Bold",
+        )
+        style_right_bold = ParagraphStyle(
+            "RightBold",
+            parent=styles["Normal"],
+            fontSize=9,
+            leading=11,
+            fontName="Helvetica-Bold",
+            alignment=2,
+        )
+        style_right_normal = ParagraphStyle(
+            "RightNormal",
+            parent=styles["Normal"],
+            fontSize=9,
+            leading=11,
+            alignment=2,
+        )
+
+        logo_path = (
+            "temp_logo.png"
+            if logo_file
+            else (
+                "logo.png"
+                if os.path.exists("logo.png")
+                else ("logo.jpg" if os.path.exists("logo.jpg") else None)
+            )
+        )
+        if logo_file and logo_path == "temp_logo.png":
+          with open(logo_path, "wb") as f:
+            f.write(logo_file.getbuffer())
+
+        header_text = Paragraph(
+            "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT & TEXTILE,"
+            " EPI</b><br/>"
+            "RCS Vesoul 133 310 086 00011 - Société au capital de 1000"
+            " €<br/>"
+            "1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
+            "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email :"
+            " contact@apex-bc.fr",
+            style_sub,
+        )
+        if logo_path and os.path.exists(logo_path):
+          img_logo = RLImage(logo_path, width=120, height=50)
+          t_header = Table([[img_logo, header_text]], colWidths=[130, 410])
+          t_header.setStyle(
+              TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")])
+          )
+          story.append(t_header)
+        else:
+          story.append(header_text)
+
+        story.append(Spacer(1, 10))
+        story.append(
+            Paragraph(
+                f"<b>N° Devis :</b> {num_devis} &nbsp;&nbsp;|&nbsp;&nbsp;"
+                f" <b>Date :</b> {datetime.now().strftime('%d/%m/%Y')}"
+                " &nbsp;&nbsp;|&nbsp;&nbsp; <b>Validité :</b> 30 Jours",
+                style_sub,
+            )
+        )
+        story.append(Spacer(1, 10))
+
+        siret_txt = f"<br/>SIRET : {client_siret}" if client_siret else ""
+        contact_txt = (
+            f"<br/>Contact : {client_contact}" if client_contact else ""
+        )
+        nom_aff_client = (
+            f"<b>{client_entreprise}</b><br/>À l'attention de : {client_nom}"
+            if client_entreprise
+            else f"<b>{client_nom or 'Client'}</b>"
+        )
+        client_info_text = (
+            f"<b>CLIENT / DESTINATAIRE :</b><br/>{nom_aff_client}<br/>{client_adresse.replace(chr(10), '<br/>')}{siret_txt}{contact_txt}<br/>Email"
+            f" : {client_email}"
+        )
+        order_info_text = (
+            f"<b>DÉTAILS DE LA COMMANDE :</b><br/>Quantité globale :"
+            f" {quantite_globale_totale} pièces<br/>Délai estimé : 8 à 10 jours"
+            f" ouvrés, sauf broderie, 3 à 4 semaines <br/>Commercial :"
+            f" {conseiller_nom}"
+        )
+
+        t_info = Table(
+            [[
+                Paragraph(client_info_text, style_cell),
+                Paragraph(order_info_text, style_cell),
+            ]],
+            colWidths=[270, 270],
+        )
+        t_info.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f7fafc")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e0")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ])
+        )
+        story.append(t_info)
+        story.append(Spacer(1, 15))
+
+        table_data = [[
+            Paragraph(
+                "<b>DÉSIGNATION & CARACTÉRISTIQUES</b>", style_cell_bold
+            ),
+            Paragraph("<b>QTÉ</b>", style_cell_bold),
+            Paragraph("<b>PRIX UNIT. HT</b>", style_cell_bold),
+            Paragraph("<b>TOTAL HT</b>", style_cell_bold),
+        ]]
+
+        for item in lignes_devis_global:
+          libelle_support = (
+              f"<b>Support (Sans marquage) : {item['nom_article']}</b>"
+              if item["sans_marquage"]
+              else f"<b>Support : {item['nom_article']}</b>"
+          )
+          table_data.append([
+              Paragraph(libelle_support, style_cell),
+              str(item["quantite"]),
+              f"{item['prix_vet_unit']:.3f} €",
+              f"{item['prix_vet_unit']*item['quantite']:.2f} €",
+          ])
+
+          if item["remise_fidelite"] > 0:
+            table_data.append([
+                Paragraph(
+                    "&nbsp;&nbsp;&bull; Réduction commerciale / fidélité :"
+                    f" -{item['remise_fidelite']}% (appliquée sur référence et"
+                    " marquages)",
+                    style_cell,
+                ),
+                "",
+                "",
+                "",
+            ])
+
+          for m in item["marquages_calcules"]:
+            table_data.append([
+                Paragraph(
+                    f"&nbsp;&nbsp;&bull; Marquage : {m['nom']}", style_cell
+                ),
+                str(item["quantite"]),
+                f"{m['tarif']:.2f} €",
+                f"{m['tarif']*item['quantite']:.2f} €",
+            ])
+          if item["option_ensachage"]:
+            table_data.append([
+                Paragraph(
+                    f"&nbsp;&nbsp;&bull; Option : {item['type_sachet']}",
+                    style_cell,
+                ),
+                str(item["quantite"]),
+                f"{item['coût_ensachage_unit']:.2f} €",
+                f"{item['coût_ensachage_unit']*item['quantite']:.2f} €",
+            ])
+          if item["option_assurance"]:
+            table_data.append([
+                Paragraph(
+                    "&nbsp;&nbsp;&bull; Option : Assurance MHC (Garantie"
+                    " textile)",
+                    style_cell,
+                ),
+                str(item["quantite"]),
+                f"{item['coût_assurance_unit']:.2f} €",
+                f"{item['coût_assurance_unit']*item['quantite']:.2f} €",
+            ])
+          if item["option_stockage"]:
+            table_data.append([
+                Paragraph(
+                    "&nbsp;&nbsp;&bull; Option : Mise en stockage + picking",
+                    style_cell,
+                ),
+                str(item["quantite"]),
+                f"{item['coût_stockage_unit']:.2f} €",
+                f"{item['coût_stockage_unit']*item['quantite']:.2f} €",
+            ])
+
+          table_data.append(["", "", "", ""])
+
+        if frais_prog_total > 0:
+          table_data.append([
+              Paragraph(
+                  "Frais de technique & programme Broderie", style_cell
+              ),
+              "1",
+              f"{frais_prog_total:.2f} €",
+              f"{frais_prog_total:.2f} €",
+          ])
+        if frais_techniques_dossier > 0:
+          table_data.append([
+              Paragraph("Frais techniques de dossier", style_cell),
+              "1",
+              f"{frais_techniques_dossier:.2f} €",
+              f"{frais_techniques_dossier:.2f} €",
+          ])
+        if frais_port > 0 or offrir_port:
+          port_libelle = (
+              f"Frais d'envoi ({zone_livraison})"
+              if not offrir_port
+              else f"Frais d'envoi ({zone_livraison}) - Offerts"
+          )
+          port_val = f"{frais_port:.2f} €"
+          table_data.append(
+              [Paragraph(port_libelle, style_cell), "1", port_val, port_val]
+          )
+
+        t_main = Table(table_data, colWidths=[260, 45, 115, 120])
+        t_main.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ])
+        )
+        story.append(t_main)
+        story.append(Spacer(1, 10))
+
+        totaux_data = [
+            [
+                "",
+                Paragraph("Sous-Total HT :", style_right_normal),
+                Paragraph(f"{total_general_ht:.2f} €", style_right_normal),
+            ],
+            [
+                "",
+                Paragraph("TVA (20%) :", style_right_normal),
+                Paragraph(f"{tva:.2f} €", style_right_normal),
+            ],
+            [
+                "",
+                Paragraph("TOTAL TTC :", style_right_bold),
+                Paragraph(f"{total_ttc:.2f} €", style_right_bold),
+            ],
+            [
+                "",
+                Paragraph("Coût unitaire HT / pièce :", style_right_normal),
+                Paragraph(f"{cout_unitaire_moyen:.3f} €", style_right_normal),
+            ],
+        ]
+        t_totaux = Table(totaux_data, colWidths=[240, 160, 140])
+        t_totaux.setStyle(
+            TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LINEABOVE", (1, 2), (-1, 2), 1, colors.black),
+                ("PADDING", (0, 0), (-1, -1), 4),
+            ])
+        )
+        story.append(t_totaux)
+        story.append(Spacer(1, 15))
+
+        conditions_text = (
+            "<b>Conditions de règlement & Bon pour accord :</b><br/>•"
+            f" Règlement : {mode_reglement}<br/>&nbsp;&nbsp;<i>{RIB_APEX}</i><br/>•"
+            " Fichiers vectoriels fournis (.AI, .EPS, .PDF).<br/>• Bon pour"
+            " accord daté et signé requis."
+        )
+        story.append(Paragraph(conditions_text, style_sub))
+
+        doc.build(story)
+        st.success(
+            "✅ Devis PDF professionnel généré avec succès sous le numéro :"
+            f" **{num_devis}**"
+        )
+        st.rerun()
+      except Exception as e_pdf:
+        st.error(f"❌ Erreur lors de la génération du PDF : {e_pdf}")
+
+if "dernier_pdf" in st.session_state:
+  pdf_filename = st.session_state["dernier_pdf"]
+  if os.path.exists(pdf_filename):
+    with open(pdf_filename, "rb") as f:
+      st.download_button(
+          "📥 Télécharger le PDF du devis",
+          f,
+          file_name=os.path.basename(pdf_filename),
+          mime="application/pdf",
+      )
+    st.markdown("---")
+    st.subheader("✉️ Envoi direct du devis par e-mail en 1 clic")
+    email_dest = st.text_input("Destinataire de l'e-mail", value=client_email)
+    sujet_mail = st.text_input(
+        "Objet de l'e-mail",
+        value=f"Devis {st.session_state.get('dernier_num', '')} - APEX",
+    )
+    corps_mail = st.text_area(
+        "Message",
+        value=(
+            f"Bonjour {client_nom},\n\nVeuillez trouver ci-joint votre devis"
+            f" établi par APEX.\n\nCordialement,\n{conseiller_nom}\nAPEX"
+        ),
+    )
+    mailto_link = f"mailto:{email_dest}?subject={urllib.parse.quote(sujet_mail)}&body={urllib.parse.quote(corps_mail)}"
+    st.markdown(
+        f'<a href="{mailto_link}" target="_blank"><button'
+        ' style="background-color:#2b6cb0; color:white; border:none;'
+        " padding:10px 20px; border-radius:5px; cursor:pointer;"
+        ' font-weight:bold; width:100%;">📧 Ouvrir dans le client mail'
+        " (Secours)</button></a>",
+        unsafe_allow_html=True,
+    )
+
+# --- ONGLET SUIVI CRM ---
+with onglets[11]:
+  st.header("📈 Suivi CRM & Duplication Devis (Google Sheets)")
+  df_crm = charger_crm_gsheets()
+
+  if not df_crm.empty:
+    colonne_statut = (
+        "Statut" if "Statut" in df_crm.columns else "Statut du Devis"
+    )
+
+    if est_admin:
+      st.write(
+          "Modifiez le statut d'un devis pour synchroniser automatiquement avec"
+          " HubSpot et Google Sheets :"
+      )
+
+      column_config_dict = {
+          colonne_statut: st.column_config.SelectboxColumn(
+              "Statut du Devis",
+              help="Statut synchronisé avec HubSpot et Google Sheets",
+              options=[
+                  "En cours",
+                  "Envoyé",
+                  "Accepté (Gagné)",
+                  "Refusé (Perdu)",
+              ],
+              required=False,
+          )
+      }
+
+      if "Total_HT" in df_crm.columns:
+        column_config_dict["Total_HT"] = st.column_config.NumberColumn(
+            "Total_HT", format="%.2f €"
+        )
+      if "Total_TTC" in df_crm.columns:
+        column_config_dict["Total_TTC"] = st.column_config.NumberColumn(
+            "Total_TTC", format="%.2f €"
+        )
+
+      edited_df = st.data_editor(
+          df_crm,
+          column_config=column_config_dict,
+          disabled=[
+              col
+              for col in df_crm.columns
+              if col not in [colonne_statut, "Commercial"]
+          ],
+          use_container_width=True,
+          key="crm_editor",
+      )
+
+      if st.button("💾 Enregistrer et synchroniser HubSpot"):
+        for idx, row in edited_df.iterrows():
+          ancien_statut = df_crm.loc[
+              df_crm["Numero_Devis"] == row["Numero_Devis"], colonne_statut
+          ].values[0]
+          nouveau_statut = row[colonne_statut]
+          if ancien_statut != nouveau_statut:
+            deal_id = row.get("Deal_ID")
+            if pd.notna(deal_id) and str(deal_id).strip() != "":
+              mettre_a_jour_statut_deal_hubspot(deal_id, nouveau_statut)
+            mettre_a_jour_statut_gsheets(row["Numero_Devis"], nouveau_statut)
+        st.success("✅ Statuts mis à jour et synchronisés avec succès !")
+        st.rerun()
+    else:
+      df_crm_limite = df_crm.iloc[:, :13].copy()
+      st.info(
+          "🔒 Accès standard : affichage limité aux colonnes A à M du tableau"
+          " CRM."
+      )
+      st.dataframe(df_crm_limite, use_container_width=True)
+
+    st.markdown("---")
+    st.subheader("🔁 Actions sur un devis (Duplication & Téléchargement PDF)")
+
+    col_sel1, col_sel2 = st.columns(2)
+    with col_sel1:
+      devis_a_dupliquer = st.selectbox(
+          "Sélectionner un devis",
+          df_crm["Numero_Devis"].tolist(),
+          key="select_dupli",
+      )
+
+    ligne_selectionnee = df_crm[
+        df_crm["Numero_Devis"] == devis_a_dupliquer
+    ].iloc[0]
+    pdf_path_crm = ligne_selectionnee.get("PDF_Path", "")
+
+    with col_sel2:
+      st.write("&nbsp;")
+      chemin_pdf_final = None
+      if pdf_path_crm:
+        if os.path.exists(str(pdf_path_crm)):
+          chemin_pdf_final = str(pdf_path_crm)
+        else:
+          nom_fichier_pdf = os.path.basename(str(pdf_path_crm))
+          tentative_dossier = os.path.join("devis_pdf", nom_fichier_pdf)
+          if os.path.exists(tentative_dossier):
+            chemin_pdf_final = tentative_dossier
+
+      if chemin_pdf_final:
+        with open(chemin_pdf_final, "rb") as f_pdf:
+          st.download_button(
+              label="📥 Télécharger le PDF de ce devis",
+              data=f_pdf,
+              file_name=os.path.basename(chemin_pdf_final),
+              mime="application/pdf",
+              key="btn_dl_crm",
+          )
+      else:
+        st.warning("⚠️ Fichier PDF physique introuvable sur le disque.")
+        if st.button("🔄 Régénérer ce devis PDF"):
+          if not os.path.exists(PDF_DIR):
+            os.makedirs(PDF_DIR)
+          nouveau_chemin = os.path.join(
+              PDF_DIR, f"Devis_{str(devis_a_dupliquer).replace('/', '_')}.pdf"
+          )
+
+          try:
+            doc = SimpleDocTemplate(
+                nouveau_chemin,
+                pagesize=A4,
+                rightMargin=30,
+                leftMargin=30,
+                topMargin=30,
+                bottomMargin=30,
+            )
+            story = []
+            styles = getSampleStyleSheet()
+            style_sub = ParagraphStyle(
+                "SubStyle",
+                parent=styles["Normal"],
+                fontSize=8.5,
+                leading=11,
+                textColor=colors.HexColor("#4a5568"),
+            )
+            style_cell = ParagraphStyle(
+                "Cell", parent=styles["Normal"], fontSize=9, leading=11
+            )
+            style_cell_bold = ParagraphStyle(
+                "CellBold",
+                parent=styles["Normal"],
+                fontSize=9,
+                leading=11,
+                fontName="Helvetica-Bold",
+            )
+            style_right_bold = ParagraphStyle(
+                "RightBold",
+                parent=styles["Normal"],
+                fontSize=9,
+                leading=11,
+                fontName="Helvetica-Bold",
+                alignment=2,
+            )
+            style_right_normal = ParagraphStyle(
+                "RightNormal",
+                parent=styles["Normal"],
+                fontSize=9,
+                leading=11,
+                alignment=2,
+            )
+
+            logo_path = (
+                "logo.png"
+                if os.path.exists("logo.png")
+                else ("logo.jpg" if os.path.exists("logo.jpg") else None)
+            )
+            header_text = Paragraph(
+                "<b>APEX Business & Com - SOLUTIONS VISUELLES, PRINT &"
+                " TEXTILE, EPI</b><br/>"
+                "RCS Vesoul 133 310 086 00011 - Société au capital de 1000"
+                " €<br/>"
+                "1 Grande Rue 70150 Marnay - Antenne Jura : 39800 Plasne<br/>"
+                "Tél (Brice Geny) : 06 32 69 73 28 &nbsp;|&nbsp; Email :"
+                " contact@apex-bc.fr",
+                style_sub,
+            )
+            if logo_path and os.path.exists(logo_path):
+              img_logo = RLImage(logo_path, width=120, height=50)
+              t_header = Table([[img_logo, header_text]], colWidths=[130, 410])
+              t_header.setStyle(
+                  TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")])
+              )
+              story.append(t_header)
+            else:
+              story.append(header_text)
+
+            story.append(Spacer(1, 10))
+            story.append(
+                Paragraph(
+                    f"<b>N° Devis :</b> {devis_a_dupliquer}"
+                    f" &nbsp;&nbsp;|&nbsp;&nbsp; <b>Date :</b>"
+                    f" {ligne_selectionnee.get('Date', datetime.now().strftime('%d/%m/%Y'))}"
+                    " &nbsp;&nbsp;|&nbsp;&nbsp; <b>Validité :</b> 30 Jours",
+                    style_sub,
+                )
+            )
+            story.append(Spacer(1, 10))
+
+            client_nom_val = ligne_selectionnee.get("Client", "")
+            client_ent_val = ligne_selectionnee.get("Entreprise", "")
+            client_email_val = ligne_selectionnee.get("Email", "")
+            client_tel_val = ligne_selectionnee.get("Telephone", "")
+
+            nom_aff_client = (
+                f"<b>{client_ent_val}</b><br/>À l'attention de :"
+                f" {client_nom_val}"
+                if client_ent_val
+                else f"<b>{client_nom_val or 'Client'}</b>"
+            )
+            client_info_text = (
+                f"<b>CLIENT / DESTINATAIRE :</b><br/>{nom_aff_client}<br/>Email"
+                f" : {client_email_val}<br/>Tél : {client_tel_val}"
+            )
+            order_info_text = (
+                f"<b>DÉTAILS DE LA COMMANDE :</b><br/>Quantité globale :"
+                f" {ligne_selectionnee.get('Quantite_Totale', '')}"
+                " pièces<br/>Commercial (Owner) :"
+                f" {ligne_selectionnee.get('Commercial', '')}"
+            )
+
+            t_info = Table(
+                [[
+                    Paragraph(client_info_text, style_cell),
+                    Paragraph(order_info_text, style_cell),
+                ]],
+                colWidths=[270, 270],
+            )
+            t_info.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f7fafc")),
+                    ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e0")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("PADDING", (0, 0), (-1, -1), 8),
+                ])
+            )
+            story.append(t_info)
+            story.append(Spacer(1, 15))
+
+            table_data = [[
+                Paragraph(
+                    "<b>DÉSIGNATION & CARACTÉRISTIQUES</b>", style_cell_bold
+                ),
+                Paragraph("<b>QTÉ</b>", style_cell_bold),
+                Paragraph("<b>PRIX UNIT. HT</b>", style_cell_bold),
+                Paragraph("<b>TOTAL HT</b>", style_cell_bold),
+            ]]
+
+            lignes_json = ligne_selectionnee.get("Lignes_Articles", "")
+            has_items = False
+            if pd.notna(lignes_json) and str(lignes_json).strip():
+              try:
+                items_restores = json.loads(lignes_json)
+                for item in items_restores:
+                  q = item.get("quantite", 0)
+                  px_support = item.get("prix_vet_unit", 0)
+                  nom = item.get("nom_article", "Article")
+                  sans_marquage = item.get("sans_marquage", False)
+
+                  libelle_support = (
+                      f"<b>Support (Sans marquage) : {nom}</b>"
+                      if sans_marquage
+                      else f"<b>Support : {nom}</b>"
+                  )
+                  table_data.append([
+                      Paragraph(libelle_support, style_cell),
+                      str(q),
+                      f"{px_support:.3f} €",
+                      f"{px_support * q:.2f} €",
+                  ])
+
+                  remise = item.get("remise_fidelite", 0)
+                  if remise > 0:
+                    prix_orig = item.get("prix_original", px_support)
+                    table_data.append([
+                        Paragraph(
+                            "&nbsp;&nbsp;&bull; Réduction commerciale /"
+                            f" fidélité : -{remise}% (Prix de base :"
+                            f" {prix_orig:.3f} € HT)",
+                            style_cell,
+                        ),
+                        "",
+                        "",
+                        "",
+                    ])
+
+                  marquages_restores = item.get(
+                      "marquages_calcules",
+                      item.get("marquages_calculés", []),
+                  )
+                  for m in marquages_restores:
+                    table_data.append([
+                        Paragraph(
+                            f"&nbsp;&nbsp;&bull; Marquage : {m.get('nom', '')}",
+                            style_cell,
+                        ),
+                        str(q),
+                        f"{float(m.get('tarif', 0)):.2f} €",
+                        f"{float(m.get('tarif', 0)) * q:.2f} €",
+                    ])
+
+                  if item.get("option_ensachage", False):
+                    table_data.append([
+                        Paragraph(
+                            "&nbsp;&nbsp;&bull; Option :"
+                            f" {item.get('type_sachet', 'Ensachage')}",
+                            style_cell,
+                        ),
+                        str(q),
+                        f"{item.get('coût_ensachage_unit', 0):.2f} €",
+                        f"{item.get('coût_ensachage_unit', 0) * q:.2f} €",
+                    ])
+                  if item.get("option_assurance", False):
+                    table_data.append([
+                        Paragraph(
+                            "&nbsp;&nbsp;&bull; Option : Assurance MHC (Garantie"
+                            " textile)",
+                            style_cell,
+                        ),
+                        str(q),
+                        f"{item.get('coût_assurance_unit', 0):.2f} €",
+                        f"{item.get('coût_assurance_unit', 0) * q:.2f} €",
+                    ])
+                  if item.get("option_stockage", False):
+                    table_data.append([
+                        Paragraph(
+                            "&nbsp;&nbsp;&bull; Option : Mise en stockage +"
+                            " picking",
+                            style_cell,
+                        ),
+                        str(q),
+                        f"{item.get('coût_stockage_unit', 0):.2f} €",
+                        f"{item.get('coût_stockage_unit', 0) * q:.2f} €",
+                    ])
+
+                  table_data.append(["", "", "", ""])
+                has_items = True
+              except Exception as e_json:
+                print(f"Erreur lecture JSON: {e_json}")
+
+            if not has_items:
+              table_data.append([
+                  Paragraph(
+                      "<b>Prestation globale / Devis enregistré</b>",
+                      style_cell,
+                  ),
+                  str(ligne_selectionnee.get("Quantite_Totale", "1")),
+                  f"{float(ligne_selectionnee.get('Total_HT', 0)):.2f} €",
+                  f"{float(ligne_selectionnee.get('Total_HT', 0)):.2f} €",
+              ])
+
+            t_main = Table(table_data, colWidths=[260, 45, 115, 120])
+            t_main.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("PADDING", (0, 0), (-1, -1), 6),
+                ])
+            )
+            story.append(t_main)
+            story.append(Spacer(1, 10))
+
+            total_ht_val = float(ligne_selectionnee.get("Total_HT", 0))
+            total_ttc_val = float(ligne_selectionnee.get("Total_TTC", 0))
+            tva_val = total_ttc_val - total_ht_val
+
+            totaux_data = [
+                [
+                    "",
+                    Paragraph("Sous-Total HT :", style_right_normal),
+                    Paragraph(f"{total_ht_val:.2f} €", style_right_normal),
+                ],
+                [
+                    "",
+                    Paragraph("TVA (20%) :", style_right_normal),
+                    Paragraph(f"{tva_val:.2f} €", style_right_normal),
+                ],
+                [
+                    "",
+                    Paragraph("TOTAL TTC :", style_right_bold),
+                    Paragraph(f"{total_ttc_val:.2f} €", style_right_bold),
+                ],
+            ]
+            t_totaux = Table(totaux_data, colWidths=[240, 160, 140])
+            t_totaux.setStyle(
+                TableStyle([
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("LINEABOVE", (1, 2), (-1, 2), 1, colors.black),
+                    ("PADDING", (0, 0), (-1, -1), 4),
+                ])
+            )
+            story.append(t_totaux)
+            story.append(Spacer(1, 15))
+
+            reglement_crm = ligne_selectionnee.get(
+                "Mode_Reglement", "Virement bancaire 30 jours"
+            )
+            conditions_text = (
+                "<b>Conditions de règlement & Bon pour accord :</b><br/>•"
+                f" Règlement : {reglement_crm}<br/>&nbsp;&nbsp;<i>{RIB_APEX}</i><br/>•"
+                " Fichiers vectoriels fournis (.AI, .EPS, .PDF).<br/>• Bon pour"
+                " accord daté et signé requis."
+            )
+            story.append(Paragraph(conditions_text, style_sub))
+
+            doc.build(story)
+            st.success(
+                "✅ PDF régénéré avec le design exact et les articles d'origine !"
+            )
+            st.rerun()
+          except Exception as e_reg:
+            st.error(f"❌ Erreur lors de la régénération : {e_reg}")
+
+    if st.button("🚀 Charger ce devis dans les articles"):
+      st.session_state["pending_client_entreprise_val"] = str(
+          ligne_selectionnee.get("Entreprise", "")
+      )
+      st.session_state["pending_client_nom_val"] = str(
+          ligne_selectionnee.get("Client", "")
+      )
+      st.session_state["pending_client_email_val"] = str(
+          ligne_selectionnee.get("Email", "")
+      )
+      st.session_state["pending_client_tel_val"] = str(
+          ligne_selectionnee.get("Telephone", "")
+      )
+
+      lignes_json = ligne_selectionnee.get("Lignes_Articles", "")
+      if pd.notna(lignes_json) and str(lignes_json).strip():
+        try:
+          st.session_state["pending_articles_dupliques"] = json.loads(
+              lignes_json
+          )
+        except Exception:
+          pass
+
+      st.success(
+          f"✅ Devis {devis_a_dupliquer} chargé avec succès ! Redirection..."
+      )
+      st.rerun()
+
+    st.markdown("---")
+    st.subheader("🧾 Facture Proforma Pennylane (Réservé Admin)")
+
+    if not est_admin:
+      st.info(
+          "🔒 La génération d'une proforma depuis un devis Accepté (Gagné)"
+          " est réservée à l'administrateur (Brice Geny)."
+      )
+    else:
+      devis_gagnes = df_crm[df_crm[colonne_statut] == "Accepté (Gagné)"]
+      if devis_gagnes.empty:
+        st.info(
+            "Aucun devis au statut 'Accepté (Gagné)' disponible pour générer"
+            " une proforma."
+        )
+      else:
+        devis_proforma_sel = st.selectbox(
+            "Sélectionner un devis Accepté (Gagné)",
+            devis_gagnes["Numero_Devis"].tolist(),
+            key="select_proforma_admin",
+        )
+        ligne_proforma = devis_gagnes[
+            devis_gagnes["Numero_Devis"] == devis_proforma_sel
+        ].iloc[0]
+        echeancier_note = st.text_input(
+            "Note d'échéancier / acompte (modifiable dans Pennylane)",
+            value=str(ligne_proforma.get("Mode_Reglement", "")),
+            key="input_echeancier_proforma",
+        )
+        if st.button("🧾 Générer la proforma dans Pennylane"):
+          if not est_admin:
+            st.error("⛔ Action refusée : droits administrateur requis.")
+          else:
+            ok_pl, msg_pl = envoyer_proforma_pennylane(
+                ligne_proforma, echeancier_note=echeancier_note
+            )
+            if ok_pl:
+              st.success(f"✅ {msg_pl}")
+            else:
+              st.warning(f"⚠️ {msg_pl}")
+  else:
+    st.info(
+        "Aucun devis dans le CRM pour le moment. Générez votre premier devis"
+        " depuis l'onglet Général."
+    )
