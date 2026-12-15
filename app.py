@@ -201,10 +201,60 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
 def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
   api_key = st.secrets.get("PENNYLANE_API_KEY", "")
   num_devis = str(ligne_devis.get("Numero_Devis", ""))
-  entreprise = str(ligne_devis.get("Entreprise", "") or ligne_devis.get("Client", "Client"))
+  entreprise = str(
+      ligne_devis.get("Entreprise", "") or ligne_devis.get("Client", "Client")
+  ).strip()
   total_ht = float(ligne_devis.get("Total_HT", 0) or 0)
-  reglement = str(ligne_devis.get("Mode_Reglement", "Virement bancaire 30 jours"))
+  reglement = str(
+      ligne_devis.get("Mode_Reglement", "Virement bancaire 30 jours")
+  )
 
+  if not api_key:
+    return (
+        False,
+        "Clé `PENNYLANE_API_KEY` absente dans `st.secrets`.",
+    )
+
+  headers = {
+      "Authorization": f"Bearer {api_key}",
+      "Content-Type": "application/json",
+  }
+
+  # 1. Recherche d'un client existant par nom ou création minimale si absent
+  customer_id = None
+  try:
+    resp_cust = requests.get(
+        f"{PENNYLANE_API_BASE}/customers",
+        headers=headers,
+        params={"limit": 100},
+        timeout=10,
+    )
+    if resp_cust.status_code == 200:
+      customers = resp_cust.json().get("items") or resp_cust.json().get("customers") or []
+      for c in customers:
+        nom_c = str(c.get("name", "")).strip().lower()
+        if entreprise and nom_c == entreprise.lower():
+          customer_id = c.get("id")
+          break
+
+    if not customer_id and entreprise:
+      payload_cust = {
+          "name": entreprise,
+          "customer_type": "company",
+      }
+      resp_create_c = requests.post(
+          f"{PENNYLANE_API_BASE}/customers",
+          headers=headers,
+          json=payload_cust,
+          timeout=10,
+      )
+      if resp_create_c.status_code in [200, 201]:
+        c_data = resp_create_c.json()
+        customer_id = (c_data.get("customer") or c_data).get("id")
+  except Exception:
+    pass
+
+  # 2. Construction des lignes du devis
   lignes_payload = []
   lignes_json = ligne_devis.get("Lignes_Articles", "")
   if pd.notna(lignes_json) and str(lignes_json).strip():
@@ -217,7 +267,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
         lignes_payload.append({
             "label": nom_art,
             "quantity": q,
-            "unit_price_before_tax": round(px_unit, 4),
+            "raw_currency_unit_price": round(px_unit, 4),
             "vat_rate": "FR_200",
         })
     except Exception:
@@ -225,34 +275,27 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
 
   if not lignes_payload:
     lignes_payload.append({
-        "label": f"Proforma liée au devis {num_devis} - {entreprise}",
+        "label": f"Proforma devis {num_devis} ({reglement})",
         "quantity": 1,
-        "unit_price_before_tax": round(total_ht, 2),
+        "raw_currency_unit_price": round(total_ht, 2),
+        "vat_rate": "FR_200",
+    })
+  elif echeancier_note:
+    lignes_payload.append({
+        "label": f"Conditions / Échéancier : {echeancier_note}",
+        "quantity": 1,
+        "raw_currency_unit_price": 0.0,
         "vat_rate": "FR_200",
     })
 
-  note_complete = (
-      f"Proforma issue du devis {num_devis} | Règlement : {reglement}"
-      + (f" | Échéancier : {echeancier_note}" if echeancier_note else "")
-  )
-
-  if not api_key:
-    return (
-        False,
-        "Clé `PENNYLANE_API_KEY` absente dans `st.secrets`. Ajoute-la pour"
-        f" pousser le devis {num_devis} ({entreprise}) vers Pennylane.",
-    )
-
-  headers = {
-      "Authorization": f"Bearer {api_key}",
-      "Content-Type": "application/json",
-  }
+  today_str = datetime.now().strftime("%Y-%m-%d")
   payload = {
-      "label": f"PROFORMA - Devis {num_devis} - {entreprise}",
-      "description": note_complete,
-      "date": datetime.now().strftime("%Y-%m-%d"),
-      "line_items": lignes_payload,
+      "date": today_str,
+      "deadline": today_str,
+      "invoice_lines": lignes_payload,
   }
+  if customer_id:
+    payload["customer_id"] = customer_id
 
   try:
     resp = requests.post(
@@ -263,16 +306,13 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     )
     if resp.status_code in [200, 201]:
       data_resp = resp.json()
-      quote_id = (
-          data_resp.get("quote", {}).get("id")
-          or data_resp.get("id")
-          or "créé"
-      )
+      quote_obj = data_resp.get("quote") or data_resp
+      quote_id = quote_obj.get("id") or "créé"
       return (
           True,
-          f"Document créé dans Pennylane (Réf. {quote_id}) pour le devis"
-          f" {num_devis}. Tu peux maintenant y ajuster l'échéancier puis"
-          " générer le BL et la facture définitive.",
+          f"Devis/proforma créé dans Pennylane (Réf. {quote_id}) pour le"
+          f" devis {num_devis}. Finalise l'échéancier, le BL et la facture"
+          " dans Ventes > Documents commerciaux.",
       )
     return (
         False,
