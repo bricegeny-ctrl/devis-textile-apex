@@ -221,7 +221,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
   }
 
   # 1. Recherche ou création du client dans Pennylane
-   if not customer_id and entreprise:
+      if not customer_id and entreprise:
       siret_val = str(ligne_devis.get("SIRET", "") or "").strip()
       adresse_val = str(ligne_devis.get("Adresse", "") or "").strip()
       cp_val = str(ligne_devis.get("Code_Postal", "") or "").strip()
