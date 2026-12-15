@@ -217,7 +217,12 @@ def _extraire_champ(ligne_devis, cles):
 
 
 def _recuperer_infos_hubspot(entreprise: str, siret_ou_siren: str = "", email: str = "") -> dict:
-    hs_token = st.secrets.get("HUBSPOT_API_KEY", "")
+    hs_token = (
+        st.secrets.get("HUBSPOT_API_KEY")
+        or st.secrets.get("HUBSPOT_TOKEN")
+        or st.secrets.get("HUBSPOT_ACCESS_TOKEN")
+        or ""
+    )
     if not hs_token:
         return {}
 
@@ -225,35 +230,39 @@ def _recuperer_infos_hubspot(entreprise: str, siret_ou_siren: str = "", email: s
         "Authorization": f"Bearer {hs_token}",
         "Content-Type": "application/json",
     }
-    props_demandees = ["name", "address", "city", "zip", "siret", "phone", "website"]
+    props_demandees = [
+        "name", "address", "city", "zip", "country",
+        "siret", "siren", "numero_siret", "phone", "website", "domain",
+    ]
 
-    # 1. Recherche prioritaire par SIRET / SIREN
+    # 1. Recherche par SIRET / SIREN dans HubSpot Companies
     if siret_ou_siren:
-        try:
-            resp = requests.post(
-                "https://api.hubapi.com/crm/v3/objects/companies/search",
-                headers=headers_hs,
-                json={
-                    "filterGroups": [{
-                        "filters": [{
-                            "propertyName": "siret",
-                            "operator": "EQ",
-                            "value": siret_ou_siren,
-                        }]
-                    }],
-                    "properties": props_demandees,
-                    "limit": 1,
-                },
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                results = resp.json().get("results") or []
-                if results:
-                    return results[0].get("properties") or {}
-        except Exception:
-            pass
+        for prop_siret in ["siret", "siren", "numero_siret"]:
+            try:
+                resp = requests.post(
+                    "https://api.hubapi.com/crm/v3/objects/companies/search",
+                    headers=headers_hs,
+                    json={
+                        "filterGroups": [{
+                            "filters": [{
+                                "propertyName": prop_siret,
+                                "operator": "CONTAINS_TOKEN",
+                                "value": siret_ou_siren,
+                            }]
+                        }],
+                        "properties": props_demandees,
+                        "limit": 1,
+                    },
+                    timeout=10,
+                )
+                if resp.status_code == 200:
+                    results = resp.json().get("results") or []
+                    if results:
+                        return results[0].get("properties") or {}
+            except Exception:
+                pass
 
-    # 2. Recherche secondaire par nom d'entreprise
+    # 2. Recherche par nom d'entreprise
     if entreprise:
         try:
             resp = requests.post(
@@ -284,36 +293,50 @@ def _recuperer_infos_hubspot(entreprise: str, siret_ou_siren: str = "", email: s
         except Exception:
             pass
 
-    # 3. Secours par domaine email (hors messageries grand public)
-    if "@" in email:
-        domaine = email.split("@", 1)[1].strip().lower()
-        if domaine and domaine not in {
-            "gmail.com", "orange.fr", "wanadoo.fr", "free.fr",
-            "sfr.fr", "yahoo.fr", "icloud.com", "hotmail.com", "outlook.com",
-        }:
-            try:
-                resp = requests.post(
-                    "https://api.hubapi.com/crm/v3/objects/companies/search",
-                    headers=headers_hs,
-                    json={
-                        "filterGroups": [{
-                            "filters": [{
-                                "propertyName": "domain",
-                                "operator": "CONTAINS_TOKEN",
-                                "value": domaine,
-                            }]
-                        }],
-                        "properties": props_demandees,
-                        "limit": 1,
-                    },
-                    timeout=10,
-                )
-                if resp.status_code == 200:
-                    results = resp.json().get("results") or []
-                    if results:
-                        return results[0].get("properties") or {}
-            except Exception:
-                pass
+    # 3. Recherche via le Contact (email) -> Entreprise associée
+    if email and "@" in email:
+        try:
+            resp_c = requests.post(
+                "https://api.hubapi.com/crm/v3/objects/contacts/search",
+                headers=headers_hs,
+                json={
+                    "filterGroups": [{
+                        "filters": [{
+                            "propertyName": "email",
+                            "operator": "EQ",
+                            "value": email.strip(),
+                        }]
+                    }],
+                    "properties": ["email", "address", "city", "zip", "company"],
+                    "limit": 1,
+                },
+                timeout=10,
+            )
+            if resp_c.status_code == 200:
+                contacts = resp_c.json().get("results") or []
+                if contacts:
+                    contact_id = contacts[0].get("id")
+                    contact_props = contacts[0].get("properties") or {}
+                    resp_assoc = requests.get(
+                        f"https://api.hubapi.com/crm/v4/objects/contacts/{contact_id}/associations/companies",
+                        headers=headers_hs,
+                        timeout=10,
+                    )
+                    if resp_assoc.status_code == 200:
+                        assocs = resp_assoc.json().get("results") or []
+                        if assocs:
+                            comp_id = assocs[0].get("toObjectId")
+                            resp_comp = requests.get(
+                                f"https://api.hubapi.com/crm/v3/objects/companies/{comp_id}",
+                                headers=headers_hs,
+                                params={"properties": ",".join(props_demandees)},
+                                timeout=10,
+                            )
+                            if resp_comp.status_code == 200:
+                                return resp_comp.json().get("properties") or {}
+                    return contact_props
+        except Exception:
+            pass
 
     return {}
 
@@ -371,7 +394,7 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
             break
         page += 1
 
-   # 1b. Création uniquement si absent, avec SIRET_9 du CRM + adresse HubSpot
+    # 1b. Création uniquement si absent
     if not entreprise:
         return None, "Nom d'entreprise manquant pour créer le client dans Pennylane."
 
@@ -389,66 +412,53 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
         _extraire_champ(ligne_devis, ["Ville", "ville"])
         or str(hs_props.get("city") or "").strip()
     )
-    siret_brut_final = siret_cible or re.sub(r"\D+", "", str(hs_props.get("siret") or ""))
+    siret_hs = re.sub(
+        r"\D+",
+        "",
+        str(hs_props.get("siret") or hs_props.get("numero_siret") or ""),
+    )
+    siret_14 = siret_hs if len(siret_hs) == 14 else (siret_cible if len(siret_cible) == 14 else "")
+
     tel_brut = tel_val or str(hs_props.get("phone") or "").strip()
     tel_final = ""
     if tel_brut:
         digits_tel = re.sub(r"\D+", "", tel_brut)
         if digits_tel:
-            tel_final = (
-                f"+{digits_tel}"
-                if tel_brut.strip().startswith("+") or len(digits_tel) >= 10
-                else digits_tel
-            )
+            tel_final = f"+{digits_tel}" if tel_brut.strip().startswith("+") or len(digits_tel) >= 10 else digits_tel
 
+    # billing_address est OBLIGATOIRE dans le schéma Company customer Pennylane v2
     payload_company = {
         "name": entreprise.strip(),
         "customer_type": "company",
+        "billing_address": {
+            "address": adresse_val or "Adresse à compléter",
+            "postal_code": cp_val or "00000",
+            "city": ville_val or "À compléter",
+            "country_alpha2": "FR",
+        },
     }
-    if len(siret_brut_final) == 14:
-        payload_company["siret"] = siret_brut_final
+    if siret_14:
+        payload_company["siret"] = siret_14
     if email_val:
         payload_company["email"] = email_val
     if tel_final:
         payload_company["phone"] = tel_final
 
-    billing_addr = {}
-    if adresse_val:
-        billing_addr["address"] = adresse_val
-    if cp_val:
-        billing_addr["postal_code"] = cp_val
-    if ville_val:
-        billing_addr["city"] = ville_val
-    if billing_addr:
-        billing_addr["country_alpha2"] = "FR"
-        payload_company["billing_address"] = billing_addr
-
-    candidats_payloads = [payload_company]
-    payload_minimal = {
-        "name": entreprise.strip(),
-        "customer_type": "company",
-    }
-    if payload_minimal != payload_company:
-        candidats_payloads.append(payload_minimal)
-
-    derniere_rep = None
-    for cand in candidats_payloads:
-        resp_create_c = requests.post(
-            f"{PENNYLANE_API_BASE}/customers",
-            headers=headers,
-            json=cand,
-            timeout=10,
-        )
-        if resp_create_c.status_code in [200, 201]:
-            c_data = resp_create_c.json()
-            c_obj = c_data.get("customer") or c_data.get("data") or c_data
-            return c_obj.get("id"), None
-        derniere_rep = resp_create_c
+    resp_create_c = requests.post(
+        f"{PENNYLANE_API_BASE}/customers",
+        headers=headers,
+        json=payload_company,
+        timeout=10,
+    )
+    if resp_create_c.status_code in [200, 201]:
+        c_data = resp_create_c.json()
+        c_obj = c_data.get("customer") or c_data.get("data") or c_data
+        return c_obj.get("id"), None
 
     return (
         None,
         f"Impossible de créer le client '{entreprise}' dans Pennylane"
-        f" ({derniere_rep.status_code}) : {derniere_rep.text}",
+        f" ({resp_create_c.status_code}) : {resp_create_c.text}",
     )
 
 # --- INTÉGRATION PENNYLANE (PROFORMA / DEVIS) ---
