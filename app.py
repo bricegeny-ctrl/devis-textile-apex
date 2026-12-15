@@ -472,6 +472,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
         )
 
     # 2. Construction des lignes (Articles + Marquage / Broderie)
+    # 2. Construction des lignes (Articles + Marquage / Broderie)
     lignes_payload = []
     lignes_json = ligne_devis.get("Lignes_Articles", "")
     if pd.notna(lignes_json) and str(lignes_json).strip():
@@ -519,30 +520,53 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
         except Exception:
             pass
 
+    if not lignes_payload:
+        lignes_payload.append({
+            "label": f"Proforma devis {num_devis} ({reglement})",
+            "quantity": 1,
+            "unit": "piece",
+            "raw_currency_unit_price": f"{total_ht:.2f}",
+            "vat_rate": "FR_200",
+        })
+    elif echeancier_note:
+        lignes_payload.append({
+            "label": f"Échéancier / Règlement : {echeancier_note}",
+            "quantity": 1,
+            "unit": "piece",
+            "raw_currency_unit_price": "0.00",
+            "vat_rate": "FR_200",
+        })
+
     today_str = datetime.now().strftime("%Y-%m-%d")
     payload = {
         "date": today_str,
         "deadline": today_str,
+        "draft": True,
+        "external_reference": num_devis or f"PROFORMA-{today_str}",
         "invoice_lines": lignes_payload,
         "customer_id": customer_id,
     }
 
     try:
         resp = requests.post(
-            f"{PENNYLANE_API_BASE}/quotes",
+            f"{PENNYLANE_API_BASE}/customer_invoices",
             headers=headers,
             json=payload,
             timeout=10,
         )
         if resp.status_code in [200, 201]:
             data_resp = resp.json()
-            quote_obj = data_resp.get("quote") or data_resp.get("data") or data_resp
-            quote_id = quote_obj.get("id") or "créé"
+            inv_obj = (
+                data_resp.get("invoice")
+                or data_resp.get("customer_invoice")
+                or data_resp.get("data")
+                or data_resp
+            )
+            inv_id = inv_obj.get("id") or "créé"
             return (
                 True,
-                f"Devis/proforma créé dans Pennylane (Réf. {quote_id}) pour le"
-                f" devis {num_devis}. Finalise l'échéancier, le BL et la facture"
-                " dans Ventes > Documents commerciaux.",
+                f"Proforma (brouillon) créé dans Pennylane (Réf. {inv_id}) pour"
+                f" le devis {num_devis}.",
             )
         return (
             False,
