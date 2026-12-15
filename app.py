@@ -389,15 +389,21 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
         _extraire_champ(ligne_devis, ["Ville", "ville"])
         or str(hs_props.get("city") or "").strip()
     )
-    siret_final = siret_cible or re.sub(r"\D+", "", str(hs_props.get("siret") or ""))
-    tel_final = tel_val or str(hs_props.get("phone") or "").strip()
+    siret_brut_final = siret_cible or re.sub(r"\D+", "", str(hs_props.get("siret") or ""))
+    tel_brut = tel_val or str(hs_props.get("phone") or "").strip()
+    tel_final = ""
+    if tel_brut:
+        digits_tel = re.sub(r"\D+", "", tel_brut)
+        if digits_tel:
+            tel_final = f"+{digits_tel}" if tel_brut.strip().startswith("+") or len(digits_tel) >= 10 else digits_tel
 
     payload_company = {
         "name": entreprise.strip(),
         "customer_type": "company",
     }
-    if siret_final:
-        payload_company["siret"] = siret_final
+    # Pennylane attend un SIRET à 14 chiffres sur le champ 'siret'
+    if len(siret_brut_final) == 14:
+        payload_company["siret"] = siret_brut_final
     if email_val:
         payload_company["email"] = email_val
     if tel_final:
