@@ -263,7 +263,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
   except Exception:
     pass
 
-  # 2. Construction des lignes au format attendu par Pennylane v2
+  # 2. Construction des lignes (Standard Invoice Line)
   lignes_payload = []
   lignes_json = ligne_devis.get("Lignes_Articles", "")
   if pd.notna(lignes_json) and str(lignes_json).strip():
@@ -277,7 +277,8 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
           lignes_payload.append({
               "label": nom_art,
               "quantity": q,
-              "raw_currency_unit_price": f"{px_unit:.4f}",
+              "unit": "piece",
+              "raw_currency_unit_price": round(px_unit, 4),
               "vat_rate": "FR_200",
           })
     except Exception:
@@ -287,14 +288,16 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     lignes_payload.append({
         "label": f"Proforma devis {num_devis} ({reglement})",
         "quantity": 1,
-        "raw_currency_unit_price": f"{total_ht:.2f}",
+        "unit": "piece",
+        "raw_currency_unit_price": round(total_ht, 2),
         "vat_rate": "FR_200",
     })
   elif echeancier_note:
     lignes_payload.append({
         "label": f"Échéancier / Règlement : {echeancier_note}",
         "quantity": 1,
-        "raw_currency_unit_price": "0.00",
+        "unit": "piece",
+        "raw_currency_unit_price": 0.0,
         "vat_rate": "FR_200",
     })
 
@@ -330,7 +333,6 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
     )
   except Exception as exc:
     return False, f"Erreur technique lors de l'appel Pennylane : {exc}"
-
 
 # --- MOTEUR DE LECTURE EXCEL INTELLIGENT ---
 def charger_catalogue_print():
