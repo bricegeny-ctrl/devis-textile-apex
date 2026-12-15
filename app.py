@@ -221,63 +221,56 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
   }
 
   # 1. Recherche ou création du client dans Pennylane
- # 1. Recherche ou création du client dans Pennylane
-  customer_id = None
-  nom_recherche = entreprise.strip().lower()
+ if not customer_id and entreprise:
+      siret_val = str(ligne_devis.get("SIRET", "") or "").strip()
+      adresse_val = str(ligne_devis.get("Adresse", "") or "").strip()
+      cp_val = str(ligne_devis.get("Code_Postal", "") or "").strip()
+      ville_val = str(ligne_devis.get("Ville", "") or "").strip()
 
-  try:
-    resp_cust = requests.get(
-        f"{PENNYLANE_API_BASE}/customers",
-        headers=headers,
-        params={"limit": 100},
-        timeout=10,
-    )
-    if resp_cust.status_code == 200:
-      data_c = resp_cust.json()
-      customers = (
-          data_c.get("items")
-          or data_c.get("customers")
-          or data_c.get("data")
-          or []
-      )
-      for c in customers:
-        nom_c = str(c.get("name", "")).strip().lower()
-        if nom_recherche and (
-            nom_c == nom_recherche or nom_recherche in nom_c
-        ):
-          customer_id = c.get("id")
-          break
+      base_company = {"name": entreprise, "customer_type": "company"}
+      if siret_val:
+        base_company["siret"] = siret_val
+      if adresse_val or cp_val or ville_val:
+        billing_addr = {"country_alpha2": "FR"}
+        if adresse_val:
+          billing_addr["address"] = adresse_val
+        if cp_val:
+          billing_addr["postal_code"] = cp_val
+        if ville_val:
+          billing_addr["city"] = ville_val
+        base_company["billing_address"] = billing_addr
 
-    if not customer_id and entreprise:
-      payload_cust = {
-          "name": entreprise,
-          "customer_type": "company",
-      }
-      resp_create_c = requests.post(
-          f"{PENNYLANE_API_BASE}/customers",
-          headers=headers,
-          json=payload_cust,
-          timeout=10,
-      )
-      if resp_create_c.status_code in [200, 201]:
-        c_data = resp_create_c.json()
-        c_obj = c_data.get("customer") or c_data.get("data") or c_data
-        customer_id = c_obj.get("id")
-      else:
+      candidats_client = [
+          base_company,
+          {"name": entreprise, "customer_type": "company"},
+          {"name": entreprise, "customer_type": "individual"},
+      ]
+
+      derniere_erreur_c = ""
+      for payload_cust in candidats_client:
+        resp_create_c = requests.post(
+            f"{PENNYLANE_API_BASE}/customers",
+            headers=headers,
+            json=payload_cust,
+            timeout=10,
+        )
+        if resp_create_c.status_code in [200, 201]:
+          c_data = resp_create_c.json()
+          c_obj = c_data.get("customer") or c_data.get("data") or c_data
+          customer_id = c_obj.get("id")
+          if customer_id:
+            break
+        else:
+          derniere_erreur_c = (
+              f"({resp_create_c.status_code}) : {resp_create_c.text}"
+          )
+
+      if not customer_id:
         return (
             False,
             f"Impossible de créer le client '{entreprise}' dans Pennylane"
-            f" ({resp_create_c.status_code}) : {resp_create_c.text}",
+            f" {derniere_erreur_c}",
         )
-  except Exception as exc:
-    return False, f"Erreur lors de la recherche/création client : {exc}"
-
-  if not customer_id:
-    return (
-        False,
-        "Aucun `customer_id` trouvé ou créé pour le devis"
-        f" {num_devis} (client lu : '{entreprise}').",
-    )
 
   # 2. Construction des lignes (Standard Invoice Line)
   lignes_payload = []
