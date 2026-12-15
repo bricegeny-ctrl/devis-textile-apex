@@ -381,7 +381,7 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
             siret_existant = re.sub(
                 r"\D+",
                 "",
-                str(c.get("siret") or c.get("registration_number") or ""),
+                str(c.get("reg_no") or c.get("siret") or c.get("registration_number") or ""),
             )
 
             if siret_cible and siret_existant and siret_cible == siret_existant:
@@ -426,19 +426,28 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
         if digits_tel:
             tel_final = f"+{digits_tel}" if tel_brut.strip().startswith("+") or len(digits_tel) >= 10 else digits_tel
 
-    # billing_address est OBLIGATOIRE dans le schéma Company customer Pennylane v2
+    # Nettoyage de l'adresse si HubSpot contient déjà ", 39250 Mièges" à la fin
+    adresse_propre = adresse_val or "Adresse à compléter"
+    if cp_val and ville_val:
+        suffixe = f", {cp_val} {ville_val}"
+        if adresse_propre.endswith(suffixe):
+            adresse_propre = adresse_propre[: -len(suffixe)].strip()
+
+    # Dans l'API Pennylane v2, le SIRET/SIREN s'appelle 'reg_no' (pas 'siret')
     payload_company = {
         "name": entreprise.strip(),
         "customer_type": "company",
         "billing_address": {
-            "address": adresse_val or "Adresse à compléter",
+            "address": adresse_propre,
             "postal_code": cp_val or "00000",
             "city": ville_val or "À compléter",
             "country_alpha2": "FR",
         },
     }
     if siret_14:
-        payload_company["siret"] = siret_14
+        payload_company["reg_no"] = siret_14
+    elif siret_cible:
+        payload_company["reg_no"] = siret_cible
     if email_val:
         payload_company["email"] = email_val
     if tel_final:
