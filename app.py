@@ -471,14 +471,15 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
             f" (client lu : '{entreprise}').",
         )
 
-    # 2. Construction des lignes (Articles + Marquage / Broderie)
-    # 2. Construction des lignes (Articles + Marquage / Broderie)
+    # 2. Construction des lignes (Articles + Marquage / Broderie, sans mettre le règlement en article)
     lignes_payload = []
     lignes_json = ligne_devis.get("Lignes_Articles", "")
     if pd.notna(lignes_json) and str(lignes_json).strip():
         try:
             items = json.loads(lignes_json)
             for item in items:
+                if not isinstance(item, dict):
+                    continue
                 q = int(item.get("quantite", 1) or 1)
                 px_unit = float(item.get("prix_vet_unit", 0) or 0)
                 nom_art = str(item.get("nom_article", "Article")).strip() or "Article"
@@ -491,30 +492,51 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
                         "vat_rate": "FR_200",
                     })
 
-                # Ligne dédiée marquage / broderie si présente sur l'article
-                px_marq = float(
-                    item.get("prix_marquage_unit")
-                    or item.get("prix_broderie_unit")
-                    or item.get("cout_marquage_unit")
-                    or item.get("marquage_unit")
-                    or 0
-                    or 0
-                )
-                q_marq = int(item.get("quantite_marquage") or q or 1)
-                detail_marq = str(
-                    item.get("marquage")
-                    or item.get("type_marquage")
-                    or item.get("broderie")
-                    or item.get("technique_marquage")
-                    or "Marquage / Broderie"
-                ).strip()
+                # Recherche souple d'un coût unitaire ou total de marquage / broderie dans l'item
+                px_marq_unit = 0.0
+                px_marq_total = 0.0
+                for k, v in item.items():
+                    k_low = str(k).lower()
+                    if v in (None, "", "nan"):
+                        continue
+                    try:
+                        val_num = float(str(v).replace(",", ".").strip())
+                    except Exception:
+                        continue
+                    if val_num <= 0:
+                        continue
+                    if any(mot in k_low for mot in ["marq", "brod", "dtf", "serig", "grav", "floc"]):
+                        if "unit" in k_low or "pu" in k_low:
+                            px_marq_unit = max(px_marq_unit, val_num)
+                        elif "total" in k_low or "cout" in k_low or "prix" in k_low or "montant" in k_low:
+                            px_marq_total = max(px_marq_total, val_num)
 
-                if px_marq > 0 and q_marq > 0:
+                # Libellé descriptif éventuel du marquage / broderie
+                labels_marq = []
+                for k, v in item.items():
+                    k_low = str(k).lower()
+                    if any(mot in k_low for mot in ["marq", "brod", "dtf", "serig", "grav", "floc", "technique", "emplacement", "position"]):
+                        if v is not None and str(v).strip() and str(v).strip().lower() != "nan":
+                            txt_v = str(v).strip()
+                            if txt_v.lower() not in ("true", "false", "none", "0", "0.0"):
+                                labels_marq.append(txt_v)
+
+                desc_marq = " - ".join(dict.fromkeys(labels_marq)) if labels_marq else "Marquage / Broderie"
+
+                if px_marq_unit > 0 and q > 0:
                     lignes_payload.append({
-                        "label": f"{detail_marq} — {nom_art}",
-                        "quantity": q_marq,
+                        "label": f"{desc_marq} — {nom_art}",
+                        "quantity": q,
                         "unit": "piece",
-                        "raw_currency_unit_price": f"{px_marq:.2f}",
+                        "raw_currency_unit_price": f"{px_marq_unit:.2f}",
+                        "vat_rate": "FR_200",
+                    })
+                elif px_marq_total > 0:
+                    lignes_payload.append({
+                        "label": f"{desc_marq} — {nom_art}",
+                        "quantity": 1,
+                        "unit": "piece",
+                        "raw_currency_unit_price": f"{px_marq_total:.2f}",
                         "vat_rate": "FR_200",
                     })
         except Exception:
@@ -522,51 +544,44 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
 
     if not lignes_payload:
         lignes_payload.append({
-            "label": f"Proforma devis {num_devis} ({reglement})",
+            "label": f"PROFORMA — Devis {num_devis}",
             "quantity": 1,
             "unit": "piece",
             "raw_currency_unit_price": f"{total_ht:.2f}",
             "vat_rate": "FR_200",
         })
-    elif echeancier_note:
-        lignes_payload.append({
-            "label": f"Échéancier / Règlement : {echeancier_note}",
-            "quantity": 1,
-            "unit": "piece",
-            "raw_currency_unit_price": "0.00",
-            "vat_rate": "FR_200",
-        })
 
+    note_reglement = (echeancier_note or reglement or "").strip()
     today_str = datetime.now().strftime("%Y-%m-%d")
+    ref_proforma = f"PROFORMA - {num_devis}" if num_devis else f"PROFORMA - {today_str}"
+    texte_notes = f"PROFORMA (Devis réf. {num_devis})" if num_devis else "PROFORMA"
+    if note_reglement:
+        texte_notes = f"{texte_notes} | Conditions / Échéancier : {note_reglement}"
+
     payload = {
         "date": today_str,
         "deadline": today_str,
-        "draft": True,
-        "external_reference": num_devis or f"PROFORMA-{today_str}",
+        "reference": ref_proforma,
+        "notes": texte_notes,
         "invoice_lines": lignes_payload,
         "customer_id": customer_id,
     }
 
     try:
         resp = requests.post(
-            f"{PENNYLANE_API_BASE}/customer_invoices",
+            f"{PENNYLANE_API_BASE}/quotes",
             headers=headers,
             json=payload,
             timeout=10,
         )
         if resp.status_code in [200, 201]:
             data_resp = resp.json()
-            inv_obj = (
-                data_resp.get("invoice")
-                or data_resp.get("customer_invoice")
-                or data_resp.get("data")
-                or data_resp
-            )
-            inv_id = inv_obj.get("id") or "créé"
+            quote_obj = data_resp.get("quote") or data_resp.get("data") or data_resp
+            quote_id = quote_obj.get("id") or "créé"
             return (
                 True,
-                f"Proforma (brouillon) créé dans Pennylane (Réf. {inv_id}) pour"
-                f" le devis {num_devis}.",
+                f"Proforma créé dans Pennylane (Réf. {quote_id}) pour le devis"
+                f" {num_devis}.",
             )
         return (
             False,
