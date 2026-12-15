@@ -471,7 +471,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
             f" (client lu : '{entreprise}').",
         )
 
-    # 2. Construction des lignes (Standard Invoice Line)
+    # 2. Construction des lignes (Articles + Marquage / Broderie)
     lignes_payload = []
     lignes_json = ligne_devis.get("Lignes_Articles", "")
     if pd.notna(lignes_json) and str(lignes_json).strip():
@@ -489,25 +489,35 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
                         "raw_currency_unit_price": f"{px_unit:.2f}",
                         "vat_rate": "FR_200",
                     })
+
+                # Ligne dédiée marquage / broderie si présente sur l'article
+                px_marq = float(
+                    item.get("prix_marquage_unit")
+                    or item.get("prix_broderie_unit")
+                    or item.get("cout_marquage_unit")
+                    or item.get("marquage_unit")
+                    or 0
+                    or 0
+                )
+                q_marq = int(item.get("quantite_marquage") or q or 1)
+                detail_marq = str(
+                    item.get("marquage")
+                    or item.get("type_marquage")
+                    or item.get("broderie")
+                    or item.get("technique_marquage")
+                    or "Marquage / Broderie"
+                ).strip()
+
+                if px_marq > 0 and q_marq > 0:
+                    lignes_payload.append({
+                        "label": f"{detail_marq} — {nom_art}",
+                        "quantity": q_marq,
+                        "unit": "piece",
+                        "raw_currency_unit_price": f"{px_marq:.2f}",
+                        "vat_rate": "FR_200",
+                    })
         except Exception:
             pass
-
-    if not lignes_payload:
-        lignes_payload.append({
-            "label": f"Proforma devis {num_devis} ({reglement})",
-            "quantity": 1,
-            "unit": "piece",
-            "raw_currency_unit_price": f"{total_ht:.2f}",
-            "vat_rate": "FR_200",
-        })
-    elif echeancier_note:
-        lignes_payload.append({
-            "label": f"Échéancier / Règlement : {echeancier_note}",
-            "quantity": 1,
-            "unit": "piece",
-            "raw_currency_unit_price": "0.00",
-            "vat_rate": "FR_200",
-        })
 
     today_str = datetime.now().strftime("%Y-%m-%d")
     payload = {
