@@ -308,75 +308,75 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
         )
 
   # 2. Construction des lignes (Standard Invoice Line)
-  lignes_payload = []
-  lignes_json = ligne_devis.get("Lignes_Articles", "")
-  if pd.notna(lignes_json) and str(lignes_json).strip():
+    lignes_payload = []
+    lignes_json = ligne_devis.get("Lignes_Articles", "")
+    if pd.notna(lignes_json) and str(lignes_json).strip():
+        try:
+            items = json.loads(lignes_json)
+            for item in items:
+                q = int(item.get("quantite", 1) or 1)
+                px_unit = float(item.get("prix_vet_unit", 0) or 0)
+                nom_art = str(item.get("nom_article", "Article")).strip() or "Article"
+                if q > 0:
+                    lignes_payload.append({
+                        "label": nom_art,
+                        "quantity": q,
+                        "unit": "piece",
+                        "raw_currency_unit_price": f"{px_unit:.2f}",
+                        "vat_rate": "FR_200",
+                    })
+        except Exception:
+            pass
+
+    if not lignes_payload:
+        lignes_payload.append({
+            "label": f"Proforma devis {num_devis} ({reglement})",
+            "quantity": 1,
+            "unit": "piece",
+            "raw_currency_unit_price": f"{total_ht:.2f}",
+            "vat_rate": "FR_200",
+        })
+    elif echeancier_note:
+        lignes_payload.append({
+            "label": f"Échéancier / Règlement : {echeancier_note}",
+            "quantity": 1,
+            "unit": "piece",
+            "raw_currency_unit_price": "0.00",
+            "vat_rate": "FR_200",
+        })
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    payload = {
+        "date": today_str,
+        "deadline": today_str,
+        "invoice_lines": lignes_payload,
+    }
+    if customer_id:
+        payload["customer_id"] = customer_id
+
     try:
-      items = json.loads(lignes_json)
-      for item in items:
-        q = int(item.get("quantite", 1) or 1)
-        px_unit = float(item.get("prix_vet_unit", 0) or 0)
-        nom_art = str(item.get("nom_article", "Article")).strip() or "Article"
-        if q > 0:
-          lignes_payload.append({
-              "label": nom_art,
-              "quantity": q,
-              "unit": "piece",
-              "raw_currency_unit_price": f"{px_unit:.2f}",
-              "vat_rate": "FR_200",
-          })
-    except Exception:
-      pass
-
-  if not lignes_payload:
-    lignes_payload.append({
-        "label": f"Proforma devis {num_devis} ({reglement})",
-        "quantity": 1,
-        "unit": "piece",
-        "raw_currency_unit_price": f"{total_ht:.2f}",
-        "vat_rate": "FR_200",
-    })
-  elif echeancier_note:
-    lignes_payload.append({
-        "label": f"Échéancier / Règlement : {echeancier_note}",
-        "quantity": 1,
-        "unit": "piece",
-        "raw_currency_unit_price": "0.00",
-        "vat_rate": "FR_200",
-    })
-
-  today_str = datetime.now().strftime("%Y-%m-%d")
-  payload = {
-      "date": today_str,
-      "deadline": today_str,
-      "invoice_lines": lignes_payload,
-  }
-  if customer_id:
-    payload["customer_id"] = customer_id
-
-  try:
-    resp = requests.post(
-        f"{PENNYLANE_API_BASE}/quotes",
-        headers=headers,
-        json=payload,
-        timeout=10,
-    )
-    if resp.status_code in [200, 201]:
-      data_resp = resp.json()
-      quote_obj = data_resp.get("quote") or data_resp.get("data") or data_resp
-      quote_id = quote_obj.get("id") or "créé"
-      return (
-          True,
-          f"Devis/proforma créé dans Pennylane (Réf. {quote_id}) pour le"
-          f" devis {num_devis}. Finalise l'échéancier, le BL et la facture"
-          " dans Ventes > Documents commerciaux.",
-      )
-    return (
-        False,
-        f"Erreur API Pennylane ({resp.status_code}) : {resp.text}",
-    )
-  except Exception as exc:
-    return False, f"Erreur technique lors de l'appel Pennylane : {exc}"
+        resp = requests.post(
+            f"{PENNYLANE_API_BASE}/quotes",
+            headers=headers,
+            json=payload,
+            timeout=10,
+        )
+        if resp.status_code in [200, 201]:
+            data_resp = resp.json()
+            quote_obj = data_resp.get("quote") or data_resp.get("data") or data_resp
+            quote_id = quote_obj.get("id") or "créé"
+            return (
+                True,
+                f"Devis/proforma créé dans Pennylane (Réf. {quote_id}) pour le"
+                f" devis {num_devis}. Finalise l'échéancier, le BL et la facture"
+                " dans Ventes > Documents commerciaux.",
+            )
+        return (
+            False,
+            f"Erreur API Pennylane ({resp.status_code}) : {resp.text}",
+        )
+    except Exception as exc:
+        return False, f"Erreur technique lors de l'appel Pennylane : {exc}"
 
 # --- MOTEUR DE LECTURE EXCEL INTELLIGENT ---
 def charger_catalogue_print():
