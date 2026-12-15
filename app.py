@@ -371,7 +371,7 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
             break
         page += 1
 
-    # 1b. Création uniquement si absent, avec SIRET_9 du CRM + adresse HubSpot
+   # 1b. Création uniquement si absent, avec SIRET_9 du CRM + adresse HubSpot
     if not entreprise:
         return None, "Nom d'entreprise manquant pour créer le client dans Pennylane."
 
@@ -395,13 +395,16 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
     if tel_brut:
         digits_tel = re.sub(r"\D+", "", tel_brut)
         if digits_tel:
-            tel_final = f"+{digits_tel}" if tel_brut.strip().startswith("+") or len(digits_tel) >= 10 else digits_tel
+            tel_final = (
+                f"+{digits_tel}"
+                if tel_brut.strip().startswith("+") or len(digits_tel) >= 10
+                else digits_tel
+            )
 
     payload_company = {
         "name": entreprise.strip(),
         "customer_type": "company",
     }
-    # Pennylane attend un SIRET à 14 chiffres sur le champ 'siret'
     if len(siret_brut_final) == 14:
         payload_company["siret"] = siret_brut_final
     if email_val:
@@ -420,23 +423,33 @@ def _trouver_ou_creer_client_pennylane(headers, ligne_devis, entreprise):
         billing_addr["country_alpha2"] = "FR"
         payload_company["billing_address"] = billing_addr
 
-    resp_create_c = requests.post(
-        f"{PENNYLANE_API_BASE}/customers",
-        headers=headers,
-        json=payload_company,
-        timeout=10,
-    )
-    if resp_create_c.status_code in [200, 201]:
-        c_data = resp_create_c.json()
-        c_obj = c_data.get("customer") or c_data.get("data") or c_data
-        return c_obj.get("id"), None
+    candidats_payloads = [payload_company]
+    payload_minimal = {
+        "name": entreprise.strip(),
+        "customer_type": "company",
+    }
+    if payload_minimal != payload_company:
+        candidats_payloads.append(payload_minimal)
+
+    derniere_rep = None
+    for cand in candidats_payloads:
+        resp_create_c = requests.post(
+            f"{PENNYLANE_API_BASE}/customers",
+            headers=headers,
+            json=cand,
+            timeout=10,
+        )
+        if resp_create_c.status_code in [200, 201]:
+            c_data = resp_create_c.json()
+            c_obj = c_data.get("customer") or c_data.get("data") or c_data
+            return c_obj.get("id"), None
+        derniere_rep = resp_create_c
 
     return (
         None,
         f"Impossible de créer le client '{entreprise}' dans Pennylane"
-        f" ({resp_create_c.status_code}) : {resp_create_c.text}",
+        f" ({derniere_rep.status_code}) : {derniere_rep.text}",
     )
-
 
 # --- INTÉGRATION PENNYLANE (PROFORMA / DEVIS) ---
 def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
