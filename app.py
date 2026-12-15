@@ -589,7 +589,7 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
             "vat_rate": "FR_200",
         })
 
-   note_reglement = (echeancier_note or reglement or "").strip()
+    note_reglement = (echeancier_note or reglement or "").strip()
     today_str = datetime.now().strftime("%Y-%m-%d")
     objet_proforma = f"PROFORMA — Devis {num_devis}" if num_devis else "PROFORMA"
     pied_page = f"Conditions / Échéancier : {note_reglement}" if note_reglement else ""
