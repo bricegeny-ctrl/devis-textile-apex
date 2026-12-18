@@ -29,6 +29,7 @@ st.set_page_config(page_title="Gestionnaire de Devis - APEX", layout="wide")
 def obtenir_utilisateur_et_role():
   email_connecte = ""
   nom_connecte = ""
+  est_admin = False
 
   try:
     if getattr(st, "user", None) and getattr(st.user, "is_logged_in", False):
@@ -37,28 +38,57 @@ def obtenir_utilisateur_et_role():
   except Exception:
     pass
 
-  if not email_connecte:
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("🔐 Session & Droits")
-    profil_choisi = st.sidebar.selectbox(
-        "Utilisateur connecté",
-        ["Brice Geny (Admin)", "Utilisateur standard"],
-        key="select_profil_session",
-    )
-    if profil_choisi.startswith("Brice Geny"):
-      nom_connecte = "Brice Geny"
-      email_connecte = "contact@apex-bc.fr"
-    else:
-      nom_connecte = st.sidebar.text_input(
-          "Nom / Identifiant utilisateur",
-          value="Utilisateur standard",
-          key="input_nom_utilisateur",
-      ).strip()
+  if email_connecte:
+    est_admin = email_connecte in {
+        "contact@apex-bc.fr",
+        "brice.geny@apex-bc.fr",
+    }
+    return nom_connecte or email_connecte, email_connecte, est_admin
 
-  est_admin = nom_connecte.lower() == "brice geny" or email_connecte in {
-      "contact@apex-bc.fr",
-      "brice.geny@apex-bc.fr",
-  }
+  # Mode sans authentification SSO : accès Admin protégé par mot de passe (st.secrets["ADMIN_PASSWORD"])
+  st.sidebar.markdown("---")
+  st.sidebar.subheader("🔐 Session & Droits")
+  profil_choisi = st.sidebar.selectbox(
+      "Mode d'accès",
+      ["Utilisateur standard", "Brice Geny (Admin)"],
+      key="select_profil_session",
+  )
+
+  if profil_choisi == "Brice Geny (Admin)":
+    admin_pwd_secret = str(st.secrets.get("ADMIN_PASSWORD", "")).strip()
+    if not admin_pwd_secret:
+      st.sidebar.warning(
+          "⚠️ Ajoutez `ADMIN_PASSWORD` dans les Secrets Streamlit pour activer"
+          " la protection Admin."
+      )
+      nom_connecte = "Utilisateur standard"
+      est_admin = False
+    else:
+      pwd_saisi = st.sidebar.text_input(
+          "Mot de passe Admin",
+          type="password",
+          key="input_admin_password",
+      )
+      if pwd_saisi == admin_pwd_secret:
+        nom_connecte = "Brice Geny"
+        email_connecte = "contact@apex-bc.fr"
+        est_admin = True
+        st.sidebar.success("🔓 Accès Admin déverrouillé")
+      else:
+        if pwd_saisi:
+          st.sidebar.error("Mot de passe incorrect.")
+        else:
+          st.sidebar.info("Saisissez le mot de passe pour accéder au profil Admin.")
+        nom_connecte = "Utilisateur standard"
+        est_admin = False
+  else:
+    nom_connecte = st.sidebar.text_input(
+        "Nom / Identifiant utilisateur",
+        value="Utilisateur standard",
+        key="input_nom_utilisateur",
+    ).strip()
+    est_admin = False
+
   return nom_connecte, email_connecte, est_admin
 
 
@@ -486,13 +516,17 @@ def _extraire_champ(ligne_devis, cles):
   return ""
 
 
-def _recuperer_infos_hubspot(entreprise: str, siret_ou_siren: str = "", email: str = "") -> dict:
-  hs_token = (
-      st.secrets.get("HUBSPOT_API_KEY")
-      or st.secrets.get("HUBSPOT_TOKEN")
+def _obtenir_hubspot_token() -> str:
+  return (
+      st.secrets.get("HUBSPOT_TOKEN")
+      or st.secrets.get("HUBSPOT_API_KEY")
       or st.secrets.get("HUBSPOT_ACCESS_TOKEN")
       or ""
   )
+
+
+def _recuperer_infos_hubspot(entreprise: str, siret_ou_siren: str = "", email: str = "") -> dict:
+  hs_token = _obtenir_hubspot_token()
   if not hs_token:
     return {}
 
@@ -755,7 +789,6 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
         "vat_rate": "FR_200",
     }]
 
-  # Quantités cumulées par (technique, emplacement) si les tarifs unitaires ne sont pas déjà stockés dans l'item
   cumul_marquages = {}
   for item in items:
     if item.get("type_univers", "textile") == "textile" and not item.get("sans_marquage", False):
@@ -778,7 +811,6 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
     sans_marq = bool(item.get("sans_marquage", False))
     taux_remise = float(item.get("remise_fidelite", 0.0) or 0.0) / 100.0
 
-    # Si l'item a déjà été enrichi lors de la génération du devis, prix_vet_unit est déjà remisé
     if "prix_original" in item and item.get("prix_original") is not None:
       px_support = float(item.get("prix_vet_unit", 0.0) or 0.0)
     else:
@@ -793,7 +825,6 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
     })
     total_lignes_ht += q * px_support
 
-    # Lignes de marquage / broderie exactes rattachées juste sous cet article
     if univers == "textile" and not sans_marq:
       marqs_calcules = item.get("marquages_calcules")
       if isinstance(marqs_calcules, list) and marqs_calcules:
@@ -833,7 +864,6 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
           })
           total_lignes_ht += q * tarif_m
 
-    # Options éventuelles liées à cet article
     if item.get("option_ensachage", False):
       px_ens = float(item.get("coût_ensachage_unit", 0.0) or 0.0)
       if px_ens > 0:
@@ -875,7 +905,6 @@ def _construire_lignes_proforma_exactes(ligne_devis, num_devis, total_ht):
           frais_prog_broderie_item, float(item.get("frais_prog_broderie", 0.0))
       )
 
-  # Frais de programme broderie uniquement s'ils étaient actifs et non offerts
   cible_ht = round(float(total_ht or 0.0), 2)
   if frais_prog_broderie_item > 0 and round(total_lignes_ht + frais_prog_broderie_item, 2) <= cible_ht + 0.05:
     lignes_payload.append({
@@ -1093,6 +1122,101 @@ def obtenir_prix_catalogue_exact_robuste(
 
 
 # --- SYNCHRONISATION HUBSPOT & RECHERCHE PAR SIRET ---
+def chercher_entreprise_hubspot_par_siret(siret):
+  siret_nettoye = "".join(filter(str.isdigit, str(siret)))
+  if not siret_nettoye:
+    return None
+
+  hubspot_token = _obtenir_hubspot_token()
+  if not hubspot_token:
+    st.error("❌ Token HubSpot manquant dans st.secrets.")
+    return None
+
+  headers = {
+      "Authorization": f"Bearer {hubspot_token}",
+      "Content-Type": "application/json",
+  }
+
+  url = "https://api.hubapi.com/crm/v3/objects/companies/search"
+  filtres = [{"propertyName": "siret", "operator": "EQ", "value": siret_nettoye}]
+  if len(siret_nettoye) >= 9:
+    filtres = [{
+        "propertyName": "siret",
+        "operator": "CONTAINS_TOKEN",
+        "value": siret_nettoye[:9],
+    }]
+
+  payload = {
+      "filterGroups": [{"filters": filtres}],
+      "properties": ["name", "address", "city", "zip", "phone", "siret"],
+      "associations": ["contacts"],
+      "limit": 1,
+  }
+
+  try:
+    response = requests.post(url, headers=headers, json=payload, timeout=5)
+    if response.status_code == 200:
+      results = response.json().get("results", [])
+      if results:
+        entreprise = results[0]
+        company_id = entreprise.get("id")
+        props = entreprise.get("properties", {})
+
+        contact_id = None
+        contacts_associes = (
+            entreprise.get("associations", {}).get("contacts", {}).get("results", [])
+        )
+        if contacts_associes:
+          contact_id = contacts_associes[0].get("id")
+
+        if not contact_id and company_id:
+          assoc_url = f"https://api.hubapi.com/crm/v4/objects/companies/{company_id}/associations/contacts"
+          resp_assoc = requests.get(assoc_url, headers=headers, timeout=5)
+          if resp_assoc.status_code == 200:
+            assoc_results = resp_assoc.json().get("results", [])
+            if assoc_results:
+              contact_id = assoc_results[0].get("toObjectId")
+
+        if contact_id:
+          contact_url = f"https://api.hubapi.com/crm/v3/objects/contacts/{contact_id}?properties=firstname,lastname,email,phone"
+          resp_contact = requests.get(contact_url, headers=headers, timeout=5)
+          if resp_contact.status_code == 200:
+            c_props = resp_contact.json().get("properties", {})
+            prenom = c_props.get("firstname", "")
+            nom = c_props.get("lastname", "")
+            props["contact_nom"] = f"{prenom} {nom}".strip()
+            props["contact_email"] = c_props.get("email", "")
+            props["contact_phone"] = c_props.get("phone", "")
+
+        return props
+    else:
+      st.error(
+          f"❌ Erreur recherche HubSpot ({response.status_code}) : {response.text}"
+      )
+  except Exception as e:
+    st.error(f"❌ Exception technique : {e}")
+
+  return None
+
+
+def synchroniser_avec_hubspot(client_data):
+  hubspot_token = _obtenir_hubspot_token()
+  if not hubspot_token:
+    return None
+
+  headers = {
+      "Authorization": f"Bearer {hubspot_token}",
+      "Content-Type": "application/json",
+  }
+
+  siret_brut = str(client_data.get("SIRET_9", "") or "")
+  siret_9 = "".join(filter(str.isdigit, siret_brut))[:9]
+  entreprise_nom = str(client_data.get("Entreprise", "") or "").strip()
+  nom_client = str(client_data.get("Client", "") or "").strip()
+  email = str(client_data.get("Email", "") or "").strip()
+  telephone = str(client_data.get("Telephone", "") or "").strip()
+  commercial = str(client_data.get("Commercial", "") or "").strip()
+
   company_id = None
   search_url = "https://api.hubapi.com/crm/v3/objects/companies/search"
 
@@ -1275,7 +1399,7 @@ def obtenir_prix_catalogue_exact_robuste(
 def mettre_a_jour_statut_deal_hubspot(deal_id, statut_str):
   if not deal_id or pd.isna(deal_id) or str(deal_id).strip() == "":
     return
-  hubspot_token = st.secrets.get("HUBSPOT_TOKEN", "")
+  hubspot_token = _obtenir_hubspot_token()
   if not hubspot_token:
     return
 
@@ -2003,7 +2127,6 @@ with onglets[10]:
           else ""
       )
 
-      # Enregistre les lignes enrichies avec les tarifs exacts calculés
       lignes_export_str = json.dumps(lignes_devis_global, ensure_ascii=False)
 
       data_crm = {
