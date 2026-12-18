@@ -1093,7 +1093,7 @@ def obtenir_prix_catalogue_exact_robuste(
 
 
 # --- SYNCHRONISATION HUBSPOT & RECHERCHE PAR SIRET ---
-company_id = None
+  company_id = None
   search_url = "https://api.hubapi.com/crm/v3/objects/companies/search"
 
   # 1. Recherche par SIRET / SIREN (exact puis token)
