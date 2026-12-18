@@ -139,7 +139,8 @@ def obtenir_client_gspread():
   return None
 
 
-def charger_crm_gsheets():
+@st.cache_data(ttl=60, show_spinner=False)
+def _charger_crm_gsheets_cache():
   client = obtenir_client_gspread()
   if not client:
     return pd.DataFrame()
@@ -168,6 +169,10 @@ def charger_crm_gsheets():
   except Exception as e:
     st.error(f"❌ Erreur lors du chargement du CRM : {e}")
     return pd.DataFrame()
+
+
+def charger_crm_gsheets():
+  return _charger_crm_gsheets_cache().copy()
 
 
 def enregistrer_dans_crm_gsheets(devis_data):
@@ -203,6 +208,7 @@ def enregistrer_dans_crm_gsheets(devis_data):
     else:
       sheet.append_row(ligne_a_ecrire)
 
+    _charger_crm_gsheets_cache.clear()
   except Exception as e:
     st.error(f"❌ Erreur lors de l'enregistrement CRM : {e}")
 
@@ -225,6 +231,7 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
             )
         )
         sheet.update_cell(cellule_num.row, col_idx, nouveau_statut)
+        _charger_crm_gsheets_cache.clear()
     except Exception as e:
       st.error(f"❌ Erreur lors de la mise à jour du statut dans GSheets : {e}")
 
@@ -327,6 +334,7 @@ def obtenir_tarif_dtf_unitaire(type_textile, emplacement, qte_totale):
           (249, 2.16),
           (499, 1.92),
           (999, 1.68),
+          (5000, 1.20),
           (float("inf"), 1.20),
       ],
       "Bagagerie 20*15cm ou parapluie 9x8 cm ou poche pantalon 9*8cm": [
@@ -541,29 +549,30 @@ def _recuperer_infos_hubspot(entreprise: str, siret_ou_siren: str = "", email: s
 
   if siret_ou_siren:
     for prop_siret in ["siret", "siren", "numero_siret"]:
-      try:
-        resp = requests.post(
-            "https://api.hubapi.com/crm/v3/objects/companies/search",
-            headers=headers_hs,
-            json={
-                "filterGroups": [{
-                    "filters": [{
-                        "propertyName": prop_siret,
-                        "operator": "CONTAINS_TOKEN",
-                        "value": siret_ou_siren,
-                    }]
-                }],
-                "properties": props_demandees,
-                "limit": 1,
-            },
-            timeout=10,
-        )
-        if resp.status_code == 200:
-          results = resp.json().get("results") or []
-          if results:
-            return results[0].get("properties") or {}
-      except Exception:
-        pass
+      for op in ("EQ", "CONTAINS_TOKEN"):
+        try:
+          resp = requests.post(
+              "https://api.hubapi.com/crm/v3/objects/companies/search",
+              headers=headers_hs,
+              json={
+                  "filterGroups": [{
+                      "filters": [{
+                          "propertyName": prop_siret,
+                          "operator": op,
+                          "value": siret_ou_siren,
+                      }]
+                  }],
+                  "properties": props_demandees,
+                  "limit": 1,
+              },
+              timeout=10,
+          )
+          if resp.status_code == 200:
+            results = resp.json().get("results") or []
+            if results:
+              return results[0].get("properties") or {}
+        except Exception:
+          pass
 
   if entreprise:
     try:
@@ -999,9 +1008,8 @@ def envoyer_proforma_pennylane(ligne_devis, echeancier_note=""):
 
 
 # --- MOTEUR DE LECTURE EXCEL INTELLIGENT ---
-def charger_catalogue_print():
-  if not os.path.exists(CATALOGUE_FILE):
-    return None
+@st.cache_data(show_spinner=False)
+def _charger_catalogue_print_cache(mtime: float):
   try:
     df_all = pd.read_excel(CATALOGUE_FILE, sheet_name=0, header=0)
     for col in [0, 1, 2]:
@@ -1013,6 +1021,16 @@ def charger_catalogue_print():
   except Exception as e:
     st.error(f"Erreur lors de la lecture du catalogue Excel : {e}")
     return None
+
+
+def charger_catalogue_print():
+  if not os.path.exists(CATALOGUE_FILE):
+    return None
+  try:
+    mtime = os.path.getmtime(CATALOGUE_FILE)
+  except Exception:
+    mtime = 0.0
+  return _charger_catalogue_print_cache(mtime)
 
 
 def parse_fourchette_quantite(texte_entete):
@@ -1122,6 +1140,77 @@ def obtenir_prix_catalogue_exact_robuste(
 
 
 # --- SYNCHRONISATION HUBSPOT & RECHERCHE PAR SIRET ---
+def _enrichir_contact_hubspot(entreprise, headers, props):
+  company_id = entreprise.get("id")
+  contact_id = None
+  contacts_associes = (
+      entreprise.get("associations", {}).get("contacts", {}).get("results", [])
+  )
+  if contacts_associes:
+    contact_id = contacts_associes[0].get("id")
+
+  if not contact_id and company_id:
+    assoc_url = f"https://api.hubapi.com/crm/v4/objects/companies/{company_id}/associations/contacts"
+    try:
+      resp_assoc = requests.get(assoc_url, headers=headers, timeout=5)
+      if resp_assoc.status_code == 200:
+        assoc_results = resp_assoc.json().get("results", [])
+        if assoc_results:
+          contact_id = assoc_results[0].get("toObjectId")
+    except Exception:
+      pass
+
+  if contact_id:
+    contact_url = (
+        f"https://api.hubapi.com/crm/v3/objects/contacts/{contact_id}"
+        "?properties=firstname,lastname,email,phone"
+    )
+    try:
+      resp_contact = requests.get(contact_url, headers=headers, timeout=5)
+      if resp_contact.status_code == 200:
+        c_props = resp_contact.json().get("properties", {})
+        prenom = c_props.get("firstname", "")
+        nom = c_props.get("lastname", "")
+        props["contact_nom"] = f"{prenom} {nom}".strip()
+        props["contact_email"] = c_props.get("email", "")
+        props["contact_phone"] = c_props.get("phone", "")
+    except Exception:
+      pass
+
+  return props
+
+
+def _repli_crm_gsheets_par_siren(siren_9):
+  df_crm = charger_crm_gsheets()
+  if df_crm.empty:
+    return {}
+
+  col_siret = next(
+      (c for c in ["SIRET_9", "SIRET", "SIREN"] if c in df_crm.columns),
+      None,
+  )
+  if not col_siret:
+    return {}
+
+  masque = (
+      df_crm[col_siret]
+      .astype(str)
+      .str.replace(r"\D+", "", regex=True)
+      .str.startswith(siren_9)
+  )
+  matches = df_crm[masque]
+  if matches.empty:
+    return {}
+
+  ligne = matches.iloc[-1]
+  return {
+      "name": str(ligne.get("Entreprise") or ligne.get("Client") or "").strip(),
+      "contact_nom": str(ligne.get("Client") or "").strip(),
+      "contact_email": str(ligne.get("Email") or "").strip(),
+      "contact_phone": str(ligne.get("Telephone") or "").strip(),
+  }
+
+
 def chercher_entreprise_hubspot_par_siret(siret):
   siret_nettoye = "".join(filter(str.isdigit, str(siret)))
   if not siret_nettoye:
@@ -1136,65 +1225,148 @@ def chercher_entreprise_hubspot_par_siret(siret):
       "Authorization": f"Bearer {hubspot_token}",
       "Content-Type": "application/json",
   }
-
   url = "https://api.hubapi.com/crm/v3/objects/companies/search"
-  filtres = [{"propertyName": "siret", "operator": "EQ", "value": siret_nettoye}]
+  props_demandees = [
+      "name",
+      "address",
+      "city",
+      "zip",
+      "phone",
+      "siret",
+      "siren",
+      "numero_siret",
+  ]
+
+  candidats = []
+  if len(siret_nettoye) == 14:
+    candidats.append(("siret", "EQ", siret_nettoye))
   if len(siret_nettoye) >= 9:
-    filtres = [{
-        "propertyName": "siret",
-        "operator": "CONTAINS_TOKEN",
-        "value": siret_nettoye[:9],
-    }]
+    siren_9 = siret_nettoye[:9]
+    for prop in ("siren", "siret", "numero_siret"):
+      candidats.append((prop, "EQ", siren_9))
+    for prop in ("siret", "siren", "numero_siret"):
+      candidats.append((prop, "CONTAINS_TOKEN", siren_9))
+  else:
+    siren_9 = siret_nettoye
 
-  payload = {
-      "filterGroups": [{"filters": filtres}],
-      "properties": ["name", "address", "city", "zip", "phone", "siret"],
-      "associations": ["contacts"],
-      "limit": 1,
-  }
-
-  try:
-    response = requests.post(url, headers=headers, json=payload, timeout=5)
-    if response.status_code == 200:
-      results = response.json().get("results", [])
-      if results:
-        entreprise = results[0]
-        company_id = entreprise.get("id")
-        props = entreprise.get("properties", {})
-
-        contact_id = None
-        contacts_associes = (
-            entreprise.get("associations", {}).get("contacts", {}).get("results", [])
+  entreprise = None
+  for prop, op, val in candidats:
+    payload = {
+        "filterGroups": [{
+            "filters": [{"propertyName": prop, "operator": op, "value": val}]
+        }],
+        "properties": props_demandees,
+        "associations": ["contacts"],
+        "limit": 1,
+    }
+    try:
+      response = requests.post(url, headers=headers, json=payload, timeout=5)
+      if response.status_code == 200:
+        results = response.json().get("results", [])
+        if results:
+          entreprise = results[0]
+          break
+      else:
+        st.error(
+            f"❌ Erreur recherche HubSpot ({response.status_code}) : {response.text}"
         )
-        if contacts_associes:
-          contact_id = contacts_associes[0].get("id")
+        return None
+    except Exception as e:
+      st.error(f"❌ Exception technique : {e}")
+      return None
 
-        if not contact_id and company_id:
-          assoc_url = f"https://api.hubapi.com/crm/v4/objects/companies/{company_id}/associations/contacts"
-          resp_assoc = requests.get(assoc_url, headers=headers, timeout=5)
-          if resp_assoc.status_code == 200:
-            assoc_results = resp_assoc.json().get("results", [])
-            if assoc_results:
-              contact_id = assoc_results[0].get("toObjectId")
+  if entreprise:
+    props = dict(entreprise.get("properties", {}))
+    return _enrichir_contact_hubspot(entreprise, headers, props)
 
-        if contact_id:
-          contact_url = f"https://api.hubapi.com/crm/v3/objects/contacts/{contact_id}?properties=firstname,lastname,email,phone"
-          resp_contact = requests.get(contact_url, headers=headers, timeout=5)
-          if resp_contact.status_code == 200:
-            c_props = resp_contact.json().get("properties", {})
-            prenom = c_props.get("firstname", "")
-            nom = c_props.get("lastname", "")
-            props["contact_nom"] = f"{prenom} {nom}".strip()
-            props["contact_email"] = c_props.get("email", "")
-            props["contact_phone"] = c_props.get("phone", "")
+  # Repli via CRM_Apex (SIRET_9 -> Entreprise / Email -> HubSpot)
+  infos_crm = _repli_crm_gsheets_par_siren(siren_9)
+  entreprise_crm = infos_crm.get("name", "")
+  email_crm = infos_crm.get("contact_email", "")
 
-        return props
-    else:
-      st.error(
-          f"❌ Erreur recherche HubSpot ({response.status_code}) : {response.text}"
+  if entreprise_crm:
+    try:
+      resp_name = requests.post(
+          url,
+          headers=headers,
+          json={
+              "filterGroups": [{
+                  "filters": [{
+                      "propertyName": "name",
+                      "operator": "CONTAINS_TOKEN",
+                      "value": entreprise_crm,
+                  }]
+              }],
+              "properties": props_demandees,
+              "associations": ["contacts"],
+              "limit": 5,
+          },
+          timeout=5,
       )
-  except Exception as e:
-    st.error(f"❌ Exception technique : {e}")
+      if resp_name.status_code == 200:
+        results = resp_name.json().get("results", [])
+        cible = _normaliser_nom_pennylane(entreprise_crm)
+        choisie = next(
+            (
+                r
+                for r in results
+                if _normaliser_nom_pennylane(
+                    (r.get("properties") or {}).get("name", "")
+                )
+                == cible
+            ),
+            results[0] if results else None,
+        )
+        if choisie:
+          props = dict(choisie.get("properties") or {})
+          props = _enrichir_contact_hubspot(choisie, headers, props)
+          props.setdefault("contact_nom", infos_crm.get("contact_nom", ""))
+          props.setdefault("contact_email", email_crm)
+          props.setdefault("contact_phone", infos_crm.get("contact_phone", ""))
+          props["_source_repli"] = "CRM_Apex -> HubSpot (nom)"
+          return props
+    except Exception:
+      pass
+
+  if email_crm and "@" in email_crm:
+    try:
+      resp_c = requests.post(
+          "https://api.hubapi.com/crm/v3/objects/contacts/search",
+          headers=headers,
+          json={
+              "filterGroups": [{
+                  "filters": [{
+                      "propertyName": "email",
+                      "operator": "EQ",
+                      "value": email_crm,
+                  }]
+              }],
+              "properties": ["firstname", "lastname", "email", "phone", "company"],
+              "limit": 1,
+          },
+          timeout=5,
+      )
+      if resp_c.status_code == 200:
+        contacts = resp_c.json().get("results", [])
+        if contacts:
+          c_props = contacts[0].get("properties") or {}
+          props = {
+              "name": entreprise_crm or c_props.get("company", ""),
+              "contact_nom": (
+                  f"{c_props.get('firstname', '')} {c_props.get('lastname', '')}".strip()
+                  or infos_crm.get("contact_nom", "")
+              ),
+              "contact_email": c_props.get("email") or email_crm,
+              "contact_phone": c_props.get("phone") or infos_crm.get("contact_phone", ""),
+              "_source_repli": "CRM_Apex -> HubSpot (contact)",
+          }
+          return props
+    except Exception:
+      pass
+
+  if entreprise_crm or email_crm:
+    infos_crm["_source_repli"] = "CRM_Apex"
+    return infos_crm
 
   return None
 
@@ -1222,29 +1394,32 @@ def synchroniser_avec_hubspot(client_data):
 
   # 1. Recherche par SIRET / SIREN (exact puis token)
   if siret_9:
-    for op in ("EQ", "CONTAINS_TOKEN"):
-      search_payload = {
-          "filterGroups": [{
-              "filters": [{
-                  "propertyName": "siret",
-                  "operator": op,
-                  "value": siret_9,
-              }]
-          }],
-          "properties": ["name", "siret"],
-          "limit": 5,
-      }
-      try:
-        response = requests.post(
-            search_url, headers=headers, json=search_payload, timeout=5
-        )
-        if response.status_code == 200:
-          results = response.json().get("results", [])
-          if results:
-            company_id = results[0]["id"]
-            break
-      except Exception as e:
-        st.warning(f"Recherche entreprise SIRET ({op}) : {e}")
+    for prop in ("siret", "siren", "numero_siret"):
+      for op in ("EQ", "CONTAINS_TOKEN"):
+        search_payload = {
+            "filterGroups": [{
+                "filters": [{
+                    "propertyName": prop,
+                    "operator": op,
+                    "value": siret_9,
+                }]
+            }],
+            "properties": ["name", "siret"],
+            "limit": 5,
+        }
+        try:
+          response = requests.post(
+              search_url, headers=headers, json=search_payload, timeout=5
+          )
+          if response.status_code == 200:
+            results = response.json().get("results", [])
+            if results:
+              company_id = results[0]["id"]
+              break
+        except Exception as e:
+          st.warning(f"Recherche entreprise {prop} ({op}) : {e}")
+      if company_id:
+        break
 
   # 2. Fallback par nom normalisé (anti-doublon si SIRET absent ou différent)
   if not company_id and entreprise_nom:
@@ -1529,15 +1704,19 @@ if st.sidebar.button("🔍 Rechercher le client via le SIRET"):
   if client_siret:
     infos_hs = chercher_entreprise_hubspot_par_siret(client_siret)
     if infos_hs:
-      st.sidebar.success("✅ Entreprise et contact trouvés !")
+      source_repli = infos_hs.get("_source_repli")
+      if source_repli:
+        st.sidebar.success(f"✅ Infos trouvées via repli ({source_repli}) !")
+      else:
+        st.sidebar.success("✅ Entreprise et contact trouvés !")
       st.session_state["client_entreprise_val"] = infos_hs.get("name", "")
 
       adresse_ligne = infos_hs.get("address", "")
       ville = infos_hs.get("city", "")
       cp = infos_hs.get("zip", "")
-      st.session_state["client_adresse_val"] = (
-          f"{adresse_ligne}\n{cp} {ville}".strip()
-      )
+      adresse_composee = f"{adresse_ligne}\n{cp} {ville}".strip()
+      if adresse_composee:
+        st.session_state["client_adresse_val"] = adresse_composee
 
       tel_final = infos_hs.get("contact_phone") or infos_hs.get("phone", "")
       if tel_final:
@@ -1550,7 +1729,9 @@ if st.sidebar.button("🔍 Rechercher le client via le SIRET"):
 
       st.rerun()
     else:
-      st.sidebar.warning("⚠️ Aucun client trouvé dans HubSpot avec ce SIRET.")
+      st.sidebar.warning(
+          "⚠️ Aucun client trouvé dans HubSpot ni dans le CRM avec ce SIRET."
+      )
 
 client_nom = st.sidebar.text_input("Nom du Client", key="client_nom_val")
 client_entreprise = st.sidebar.text_input(
@@ -2767,10 +2948,7 @@ with onglets[11]:
                         "",
                     ])
 
-                  marquages_restores = item.get(
-                      "marquages_calcules",
-                      item.get("marquages_calculés", []),
-                  )
+                  marquages_restores = item.get("marquages_calcules", [])
                   for m in marquages_restores:
                     table_data.append([
                         Paragraph(
