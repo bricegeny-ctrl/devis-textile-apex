@@ -95,32 +95,6 @@ def obtenir_utilisateur_et_role():
 utilisateur_nom, utilisateur_email, est_admin = obtenir_utilisateur_et_role()
 
 
-def obtenir_prochain_numero_devis():
-  annee = datetime.now().strftime("%Y")
-  mois = datetime.now().strftime("%m")
-  jour = datetime.now().strftime("%d")
-  prefix = f"{annee}/{mois}/{jour}"
-  seq = 1
-  if os.path.exists(COMPTEUR_FILE):
-    try:
-      with open(COMPTEUR_FILE, "r") as f:
-        data = json.load(f)
-        dernier = data.get("dernier_num", "")
-        if "_" in dernier and dernier.startswith(prefix):
-          parts = dernier.split("_")
-          if len(parts) > 1 and parts[1].isdigit():
-            seq = int(parts[1]) + 1
-    except Exception:
-      seq = 1
-  nouveau = f"{prefix}_{seq:08d}"
-  try:
-    with open(COMPTEUR_FILE, "w") as f:
-      json.dump({"dernier_num": nouveau}, f)
-  except Exception:
-    pass
-  return nouveau
-
-
 # --- CONNEXION GOOGLE SHEETS DIRECTE (GSPREAD) ---
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -175,7 +149,65 @@ def charger_crm_gsheets():
   return _charger_crm_gsheets_cache().copy()
 
 
-def enregistrer_dans_crm_gsheets(devis_data):
+def _extraire_sequence_prefixe(num_str, prefix):
+  s = str(num_str or "").strip()
+  if "_" in s and s.startswith(prefix):
+    parts = s.split("_", 1)
+    if parts[1].isdigit():
+      return int(parts[1])
+  return 0
+
+
+def obtenir_prochain_numero_devis():
+  annee = datetime.now().strftime("%Y")
+  mois = datetime.now().strftime("%m")
+  jour = datetime.now().strftime("%d")
+  prefix = f"{annee}/{mois}/{jour}"
+  max_seq = 0
+
+  if os.path.exists(COMPTEUR_FILE):
+    try:
+      with open(COMPTEUR_FILE, "r") as f:
+        data = json.load(f)
+        max_seq = max(
+            max_seq, _extraire_sequence_prefixe(data.get("dernier_num", ""), prefix)
+        )
+    except Exception:
+      pass
+
+  try:
+    df_crm = charger_crm_gsheets()
+    if not df_crm.empty and "Numero_Devis" in df_crm.columns:
+      for val in df_crm["Numero_Devis"].tolist():
+        max_seq = max(max_seq, _extraire_sequence_prefixe(val, prefix))
+  except Exception:
+    pass
+
+  nouveau = f"{prefix}_{max_seq + 1:08d}"
+  try:
+    with open(COMPTEUR_FILE, "w") as f:
+      json.dump({"dernier_num": nouveau}, f)
+  except Exception:
+    pass
+  return nouveau
+
+
+def _trouver_ligne_numero_devis(sheet, num_devis):
+  cible = str(num_devis or "").strip()
+  if not cible:
+    return None
+  entetes = sheet.row_values(1)
+  if "Numero_Devis" not in entetes:
+    return None
+  col_idx = entetes.index("Numero_Devis") + 1
+  valeurs = sheet.col_values(col_idx)
+  for idx_row in range(2, len(valeurs) + 1):
+    if str(valeurs[idx_row - 1]).strip() == cible:
+      return idx_row
+  return None
+
+
+def enregistrer_dans_crm_gsheets(devis_data, autoriser_ecrasement=False):
   devis_data_propre = {
       k: ("" if pd.isna(v) else v) for k, v in devis_data.items()
   }
@@ -195,16 +227,21 @@ def enregistrer_dans_crm_gsheets(devis_data):
       entetes_actuels = list(devis_data_propre.keys())
       sheet.update("A1", [entetes_actuels])
 
+    num_devis = str(devis_data_propre.get("Numero_Devis", "")).strip()
+    ligne_existante = _trouver_ligne_numero_devis(sheet, num_devis)
+
+    if ligne_existante and not autoriser_ecrasement:
+      # Sécurité anti-écrasement : alloue un numéro suivant plutôt que d'écraser un devis existant
+      num_devis = obtenir_prochain_numero_devis()
+      devis_data_propre["Numero_Devis"] = num_devis
+      if devis_data_propre.get("Entreprise"):
+        devis_data_propre["Deal_ID"] = ""
+      ligne_existante = None
+
     ligne_a_ecrire = [devis_data_propre.get(col, "") for col in entetes_actuels]
 
-    cellule_num = None
-    try:
-      cellule_num = sheet.find(str(devis_data_propre.get("Numero_Devis", "")))
-    except Exception:
-      pass
-
-    if cellule_num:
-      sheet.update(f"A{cellule_num.row}", [ligne_a_ecrire])
+    if ligne_existante:
+      sheet.update(f"A{ligne_existante}", [ligne_a_ecrire])
     else:
       sheet.append_row(ligne_a_ecrire)
 
@@ -218,8 +255,8 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
   if client:
     try:
       sheet = client.open("CRM_Apex").sheet1
-      cellule_num = sheet.find(str(num_devis))
-      if cellule_num:
+      ligne_num = _trouver_ligne_numero_devis(sheet, num_devis)
+      if ligne_num:
         entetes = sheet.row_values(1)
         col_idx = (
             entetes.index("Statut") + 1
@@ -230,7 +267,7 @@ def mettre_a_jour_statut_gsheets(num_devis, nouveau_statut):
                 else 12
             )
         )
-        sheet.update_cell(cellule_num.row, col_idx, nouveau_statut)
+        sheet.update_cell(ligne_num, col_idx, nouveau_statut)
         _charger_crm_gsheets_cache.clear()
     except Exception as e:
       st.error(f"❌ Erreur lors de la mise à jour du statut dans GSheets : {e}")
@@ -1371,6 +1408,32 @@ def chercher_entreprise_hubspot_par_siret(siret):
   return None
 
 
+def _rechercher_deal_hubspot(headers, dealname):
+  if not dealname:
+    return None
+  search_url = "https://api.hubapi.com/crm/v3/objects/deals/search"
+  payload = {
+      "filterGroups": [{
+          "filters": [{
+              "propertyName": "dealname",
+              "operator": "EQ",
+              "value": dealname,
+          }]
+      }],
+      "properties": ["dealname", "amount", "dealstage"],
+      "limit": 1,
+  }
+  try:
+    resp = requests.post(search_url, headers=headers, json=payload, timeout=5)
+    if resp.status_code == 200:
+      results = resp.json().get("results", [])
+      if results:
+        return results[0].get("id")
+  except Exception:
+    pass
+  return None
+
+
 def synchroniser_avec_hubspot(client_data):
   hubspot_token = _obtenir_hubspot_token()
   if not hubspot_token:
@@ -1388,6 +1451,8 @@ def synchroniser_avec_hubspot(client_data):
   email = str(client_data.get("Email", "") or "").strip()
   telephone = str(client_data.get("Telephone", "") or "").strip()
   commercial = str(client_data.get("Commercial", "") or "").strip()
+  num_devis = str(client_data.get("Numero_Devis", "") or "").strip()
+  montant_ht = str(client_data.get("Total_HT", 0))
 
   company_id = None
   search_url = "https://api.hubapi.com/crm/v3/objects/companies/search"
@@ -1538,16 +1603,35 @@ def synchroniser_avec_hubspot(client_data):
     except Exception as e:
       st.error(f"Erreur association contact/entreprise : {e}")
 
-  deal_id = None
+  deal_id = str(client_data.get("Deal_ID", "") or "").strip() or None
+  dealname = f"Devis {num_devis} - {entreprise_nom or nom_client}".strip()
+
+  if not deal_id and num_devis:
+    deal_id = _rechercher_deal_hubspot(headers, dealname)
+
+  if deal_id:
+    # Mise à jour du deal existant sans créer de doublon
+    deal_patch_url = f"https://api.hubapi.com/crm/v3/objects/deals/{deal_id}"
+    try:
+      requests.patch(
+          deal_patch_url,
+          headers=headers,
+          json={"properties": {"dealname": dealname, "amount": montant_ht}},
+          timeout=5,
+      )
+      if company_id:
+        assoc_deal_url = f"https://api.hubapi.com/crm/v3/objects/deals/{deal_id}/associations/companies/{company_id}/deal_to_company"
+        requests.put(assoc_deal_url, headers=headers, timeout=5)
+    except Exception as e:
+      st.error(f"Erreur mise à jour deal existant : {e}")
+    return deal_id
+
   if company_id:
     deal_url = "https://api.hubapi.com/crm/v3/objects/deals"
     deal_payload = {
         "properties": {
-            "dealname": (
-                f"Devis {client_data.get('Numero_Devis')} -"
-                f" {client_data.get('Entreprise')}"
-            ),
-            "amount": str(client_data.get("Total_HT", 0)),
+            "dealname": dealname,
+            "amount": montant_ht,
             "dealstage": "appointmentscheduled",
             "pipeline": "default",
         }
@@ -2333,7 +2417,7 @@ with onglets[10]:
       if deal_id:
         data_crm["Deal_ID"] = deal_id
 
-      enregistrer_dans_crm_gsheets(data_crm)
+      enregistrer_dans_crm_gsheets(data_crm, autoriser_ecrasement=False)
 
       try:
         doc = SimpleDocTemplate(
