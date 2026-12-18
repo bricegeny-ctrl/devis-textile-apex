@@ -1093,152 +1093,90 @@ def obtenir_prix_catalogue_exact_robuste(
 
 
 # --- SYNCHRONISATION HUBSPOT & RECHERCHE PAR SIRET ---
-def chercher_entreprise_hubspot_par_siret(siret):
-  siret_nettoye = "".join(filter(str.isdigit, str(siret)))
-  if not siret_nettoye:
-    return None
+company_id = None
+  search_url = "https://api.hubapi.com/crm/v3/objects/companies/search"
 
-  hubspot_token = st.secrets.get("HUBSPOT_TOKEN", "")
-  if not hubspot_token:
-    st.error("❌ Token HubSpot manquant dans st.secrets.")
-    return None
-
-  headers = {
-      "Authorization": f"Bearer {hubspot_token}",
-      "Content-Type": "application/json",
-  }
-
-  url = "https://api.hubapi.com/crm/v3/objects/companies/search"
-
-  payload = {
-      "filterGroups": [{
-          "filters": [{
-              "propertyName": "siret",
-              "operator": "EQ",
-              "value": siret_nettoye,
-          }]
-      }],
-      "properties": ["name", "address", "city", "zip", "phone", "siret"],
-      "associations": ["contacts"],
-      "limit": 1,
-  }
-
-  try:
-    response = requests.post(url, headers=headers, json=payload, timeout=5)
-    if response.status_code == 200:
-      results = response.json().get("results", [])
-      if results:
-        entreprise = results[0]
-        company_id = entreprise.get("id")
-        props = entreprise.get("properties", {})
-
-        contact_id = None
-        contacts_associes = (
-            entreprise.get("associations", {}).get("contacts", {}).get("results", [])
+  # 1. Recherche par SIRET / SIREN (exact puis token)
+  if siret_9:
+    for op in ("EQ", "CONTAINS_TOKEN"):
+      search_payload = {
+          "filterGroups": [{
+              "filters": [{
+                  "propertyName": "siret",
+                  "operator": op,
+                  "value": siret_9,
+              }]
+          }],
+          "properties": ["name", "siret"],
+          "limit": 5,
+      }
+      try:
+        response = requests.post(
+            search_url, headers=headers, json=search_payload, timeout=5
         )
-        if contacts_associes:
-          contact_id = contacts_associes[0].get("id")
+        if response.status_code == 200:
+          results = response.json().get("results", [])
+          if results:
+            company_id = results[0]["id"]
+            break
+      except Exception as e:
+        st.warning(f"Recherche entreprise SIRET ({op}) : {e}")
 
-        if not contact_id and company_id:
-          assoc_url = f"https://api.hubapi.com/crm/v4/objects/companies/{company_id}/associations/contacts"
-          resp_assoc = requests.get(assoc_url, headers=headers, timeout=5)
-          if resp_assoc.status_code == 200:
-            assoc_results = resp_assoc.json().get("results", [])
-            if assoc_results:
-              contact_id = assoc_results[0].get("toObjectId")
-
-        if contact_id:
-          contact_url = f"https://api.hubapi.com/crm/v3/objects/contacts/{contact_id}?properties=firstname,lastname,email,phone"
-          resp_contact = requests.get(contact_url, headers=headers, timeout=5)
-          if resp_contact.status_code == 200:
-            c_props = resp_contact.json().get("properties", {})
-            prenom = c_props.get("firstname", "")
-            nom = c_props.get("lastname", "")
-            props["contact_nom"] = f"{prenom} {nom}".strip()
-            props["contact_email"] = c_props.get("email", "")
-            props["contact_phone"] = c_props.get("phone", "")
-
-        return props
-    else:
-      st.error(
-          f"❌ Erreur recherche HubSpot ({response.status_code}) : {response.text}"
-      )
-  except Exception as e:
-    st.error(f"❌ Exception technique : {e}")
-
-  return None
-
-
-def synchroniser_avec_hubspot(client_data):
-  hubspot_token = st.secrets.get("HUBSPOT_TOKEN", "")
-  if not hubspot_token or hubspot_token == "VOTRE_TOKEN_ACCES_PRIVE_HUBSPOT":
-    st.error("❌ Token HubSpot non configuré.")
-    return None
-
-  headers = {
-      "Authorization": f"Bearer {hubspot_token}",
-      "Content-Type": "application/json",
-  }
-
-  siret_9 = client_data.get("SIRET_9", "")
-  entreprise_nom = client_data.get("Entreprise", "").strip()
-  nom_client = client_data.get("Client", "")
-  email = client_data.get("Email", "")
-  telephone = client_data.get("Telephone", "")
-  commercial = client_data.get("Commercial", "")
-
-  company_id = None
-  if entreprise_nom and siret_9:
-    search_url = "https://api.hubapi.com/crm/v3/objects/companies/search"
+  # 2. Fallback par nom normalisé (anti-doublon si SIRET absent ou différent)
+  if not company_id and entreprise_nom:
+    cible_norm = _normaliser_nom_pennylane(entreprise_nom)
     search_payload = {
         "filterGroups": [{
             "filters": [{
-                "propertyName": "siret",
-                "operator": "EQ",
-                "value": siret_9,
+                "propertyName": "name",
+                "operator": "CONTAINS_TOKEN",
+                "value": entreprise_nom,
             }]
-        }]
+        }],
+        "properties": ["name", "siret"],
+        "limit": 10,
     }
     try:
       response = requests.post(
           search_url, headers=headers, json=search_payload, timeout=5
       )
       if response.status_code == 200:
-        results = response.json().get("results", [])
-        if results:
-          company_id = results[0]["id"]
+        for r in response.json().get("results", []):
+          nom_hs = _normaliser_nom_pennylane(
+              (r.get("properties") or {}).get("name", "")
+          )
+          if nom_hs == cible_norm:
+            company_id = r["id"]
+            break
+    except Exception as e:
+      st.warning(f"Recherche entreprise nom : {e}")
+
+  # 3. Création uniquement si introuvable
+  if not company_id and entreprise_nom:
+    create_company_url = "https://api.hubapi.com/crm/v3/objects/companies"
+    company_payload = {
+        "properties": {
+            "name": entreprise_nom,
+            **({"siret": siret_9} if siret_9 else {}),
+            "description": f"Propriétaire / Commercial : {commercial}",
+        }
+    }
+    try:
+      resp_comp = requests.post(
+          create_company_url,
+          headers=headers,
+          json=company_payload,
+          timeout=5,
+      )
+      if resp_comp.status_code in [200, 201]:
+        company_id = resp_comp.json().get("id")
       else:
-        st.warning(
-            f"Recherche entreprise échec ({response.status_code}): {response.text}"
+        st.error(
+            f"Erreur création entreprise HubSpot ({resp_comp.status_code}) :"
+            f" {resp_comp.text}"
         )
     except Exception as e:
-      st.error(f"Erreur exception recherche entreprise : {e}")
-
-    if not company_id:
-      create_company_url = "https://api.hubapi.com/crm/v3/objects/companies"
-      company_payload = {
-          "properties": {
-              "name": entreprise_nom,
-              "siret": siret_9,
-              "description": f"Propriétaire / Commercial : {commercial}",
-          }
-      }
-      try:
-        resp_comp = requests.post(
-            create_company_url,
-            headers=headers,
-            json=company_payload,
-            timeout=5,
-        )
-        if resp_comp.status_code in [200, 201]:
-          company_id = resp_comp.json().get("id")
-        else:
-          st.error(
-              f"Erreur création entreprise HubSpot ({resp_comp.status_code}) :"
-              f" {resp_comp.text}"
-          )
-      except Exception as e:
-        st.error(f"Erreur exception création entreprise : {e}")
+      st.error(f"Erreur exception création entreprise : {e}")
 
   contact_id = None
   if email:
