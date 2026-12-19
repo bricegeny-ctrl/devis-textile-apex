@@ -2785,6 +2785,11 @@ with onglets[11]:
             "Total_TTC", format="%.2f €"
         )
 
+      if st.session_state.get("crm_sync_report"):
+        with st.expander("📋 Dernier rapport de synchronisation", expanded=True):
+          for ligne_rep in st.session_state["crm_sync_report"]:
+            st.write(ligne_rep)
+
       edited_df = st.data_editor(
           df_crm,
           column_config=column_config_dict,
@@ -2798,18 +2803,31 @@ with onglets[11]:
       )
 
       if st.button("💾 Enregistrer et synchroniser HubSpot"):
-        for idx, row in edited_df.iterrows():
-          ancien_statut = df_crm.loc[
-              df_crm["Numero_Devis"] == row["Numero_Devis"], colonne_statut
-          ].values[0]
-          nouveau_statut = row[colonne_statut]
+        rapport_sync = []
+        for _, row in edited_df.iterrows():
+          num_dv = str(row.get("Numero_Devis", "")).strip()
+          mask = df_crm["Numero_Devis"].astype(str).str.strip() == num_dv
+          if not mask.any():
+            continue
+          base_row = df_crm.loc[mask].iloc[0]
+          ancien_statut = str(base_row.get(colonne_statut, "")).strip()
+          nouveau_statut = str(row.get(colonne_statut, "")).strip()
+          ancien_comm = str(base_row.get("Commercial", "")).strip()
+          nouveau_comm = str(row.get("Commercial", "")).strip()
+          deal_id = str(row.get("Deal_ID", "") or base_row.get("Deal_ID", "")).strip()
+
           if ancien_statut != nouveau_statut:
-            deal_id = row.get("Deal_ID")
-            if pd.notna(deal_id) and str(deal_id).strip() != "":
+            if deal_id:
               mettre_a_jour_statut_deal_hubspot(deal_id, nouveau_statut)
-            mettre_a_jour_statut_gsheets(row["Numero_Devis"], nouveau_statut)
-        st.success("✅ Statuts mis à jour et synchronisés avec succès !")
-        st.rerun()
+            mettre_a_jour_statut_gsheets(num_dv, nouveau_statut)
+            rapport_sync.append(f"{num_dv} : statut {ancien_statut} -> {nouveau_statut}")
+
+          if nouveau_comm and ancien_comm != nouveau_comm:
+            mettre_a_jour_commercial_gsheets_et_hubspot(num_dv, deal_id, nouveau_comm)
+            rapport_sync.append(f"{num_dv} : commercial -> {nouveau_comm}")
+
+        st.session_state["crm_sync_report"] = rapport_sync or ["Aucun changement détecté."]
+        _charger_crm_gsheets_cache.clear()
     else:
       df_crm_limite = df_crm.iloc[:, :13].copy()
       st.info(
