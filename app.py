@@ -1171,10 +1171,7 @@ def chercher_entreprise_hubspot_par_siret(siret):
       "Content-Type": "application/json",
   }
   url = "https://api.hubapi.com/crm/v3/objects/companies/search"
-  props_demandees = [
-      "name", "address", "city", "zip", "phone",
-      "siret", "siren", "numero_siret",
-  ]
+  props_demandees = ["name", "address", "city", "zip", "phone"]
 
   candidats = []
   if len(siret_nettoye) == 14:
@@ -1204,6 +1201,7 @@ def chercher_entreprise_hubspot_par_siret(siret):
         if results:
           entreprise = results[0]
           break
+      elif response.status_code == 400:
       else:
         st.error(
             f"❌ Erreur recherche HubSpot ({response.status_code}) : {response.text}"
