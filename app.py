@@ -1202,6 +1202,7 @@ def chercher_entreprise_hubspot_par_siret(siret):
           entreprise = results[0]
           break
       elif response.status_code == 400:
+        continue
       else:
         st.error(
             f"❌ Erreur recherche HubSpot ({response.status_code}) : {response.text}"
