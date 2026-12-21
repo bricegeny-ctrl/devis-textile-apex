@@ -1195,7 +1195,6 @@ def chercher_entreprise_hubspot_par_siret(siret):
             "filters": [{"propertyName": prop, "operator": op, "value": val}]
         }],
         "properties": props_demandees,
-        "associations": ["contacts"],
         "limit": 1,
     }
     try:
@@ -1236,7 +1235,6 @@ def chercher_entreprise_hubspot_par_siret(siret):
                   }]
               }],
               "properties": props_demandees,
-              "associations": ["contacts"],
               "limit": 5,
           },
           timeout=5,
