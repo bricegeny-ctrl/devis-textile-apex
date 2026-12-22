@@ -1515,9 +1515,14 @@ def synchroniser_avec_hubspot(client_data):
 
 
 def mettre_a_jour_statut_deal_hubspot(deal_id, statut_str):
-  deal_id = str(deal_id or "").strip()
-  if not deal_id or deal_id.lower() == "nan":
-    return False, "Deal_ID vide"
+  raw_id = str(deal_id or "").strip()
+  if raw_id.endswith(".0"):
+    raw_id = raw_id[:-2]
+  deal_id_clean = "".join(ch for ch in raw_id if ch.isdigit())
+
+  if not deal_id_clean:
+    return False, "Deal_ID absent ou invalide"
+
   hubspot_token = _obtenir_hubspot_token()
   if not hubspot_token:
     return False, "Token HubSpot manquant"
@@ -1528,17 +1533,19 @@ def mettre_a_jour_statut_deal_hubspot(deal_id, statut_str):
       "Accepté (Gagné)": "closedwon",
       "Refusé (Perdu)": "closedlost",
   }
-  stage_hs = mapping_stages.get(statut_str, "appointmentscheduled")
+  stage_hs = mapping_stages.get(str(statut_str).strip(), "appointmentscheduled")
 
-  url = f"https://api.hubapi.com/crm/v3/objects/deals/{deal_id}"
+  url = f"https://api.hubapi.com/crm/v3/objects/deals/{deal_id_clean}"
   headers = {
       "Authorization": f"Bearer {hubspot_token}",
       "Content-Type": "application/json",
   }
+  payload = {"properties": {"dealstage": stage_hs}}
+
   try:
-    response = requests.patch(url, headers=headers, json={"properties": {"dealstage": stage_hs}}, timeout=8)
+    response = requests.patch(url, headers=headers, json=payload, timeout=8)
     if response.status_code == 200:
-      return True, f"HTTP 200 ({stage_hs})"
+      return True, f"HTTP 200 ({deal_id_clean} -> {stage_hs})"
     return False, f"HTTP {response.status_code} : {response.text}"
   except Exception as e:
     return False, f"Exception : {e}"
@@ -2196,7 +2203,8 @@ with onglets[11]:
             ok_gs, msg_gs = mettre_a_jour_statut_gsheets(num_dv, nouveau_statut)
             rapport_sync.append(
                 f"{num_dv} : statut {ancien_statut} -> {nouveau_statut} "
-                f"(HS: {'OK' if ok_hs else 'ERR'} {msg_hs} | GS: {'OK' if ok_gs else 'ERR'} {msg_gs})"
+                f"(HubSpot: {'OK' if ok_hs else 'ERR'} {msg_hs} | "
+                f"GSheets: {'OK' if ok_gs else 'ERR'} {msg_gs})"
             )
 
           if nouveau_comm and ancien_comm != nouveau_comm:
@@ -2205,6 +2213,7 @@ with onglets[11]:
 
         st.session_state["crm_sync_report"] = rapport_sync or ["Aucun changement détecté."]
         _charger_crm_gsheets_cache.clear()
+        st.rerun()
     else:
       st.info("🔒 Accès standard : affichage limité aux colonnes A à M du tableau CRM.")
       st.dataframe(df_crm.iloc[:, :13].copy(), use_container_width=True)
